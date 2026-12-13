@@ -1,0 +1,8 @@
+import {
+  "WENwenZU/faulttrail/engine",
+  "WENwenZU/faulttrail/seal",
+  "WENwenZU/faulttrail/session",
+  "WENwenZU/faulttrail/version",
+}
+
+pkgtype(kind: "executable")

@@ -153,15 +153,69 @@ moon run --target js cmd/faulttrail -- help    # 同样支持 --help 与 -h
 - 保存先写同目录的独占临时文件（唯一名 + `wx`）再替换；失败保留原文件，且不会
   覆盖无关的 `.tmp` 文件。保存前比较磁盘 revision，只能拒绝**已经观察到**的变化，
   不是并发锁；同会话多进程同时写入仍可能丢记录，本轮不支持并发合并。
-- 退出码：0 完成（`next` 返回建议或唯一定位）、1 输入/格式/IO/非法操作、2 用法、
-  3 信息不足、4 歧义、5 冲突、6 预算耗尽。`explain` 只要会话文件可读即返回 0，
-  状态判断用 `next`。
+- 退出码：0 完成（`next` 返回建议或唯一定位；`verify` 全部检查通过）、1 输入/格式/IO/非法操作、
+  2 用法、3 信息不足、4 歧义、5 冲突、6 预算耗尽、7 `verify` 内容变化/摘要不匹配/基线重放不一致、
+  8 不支持的版本/算法或核验未完成。`explain` 只要会话文件可读即返回 0，状态判断用 `next`。
 - `next --json` 输出单行 JSON：`outcome`、`candidates`、`next`、`blocked`、
   冲突的两条记录或预算字段；退出码与文本模式一致，便于脚本读取。
 - `export` 生成可分享的脱敏报告：序列、证据表、结果与重放状态，不含会话路径、
   仓库路径或备注。不传 `--out` 时输出到 stdout；指定 `--out` 时采用独占创建，
   默认拒绝覆盖当前会话文件、其他已有文件、链接别名或目录，且不提供覆盖开关。
-- 命令包声明 `supported_targets = "js"`：磁盘 CLI 仅支持 JS 后端，Wasm 只覆盖核心。
+- 命令包声明 `supported_targets = "js"`：磁盘 CLI 仅支持 JS 后端，Wasm 只覆盖核心与 `seal/`。
+
+## 调查证据封存与核验（本地 0.2.0 开发范围）
+
+> 说明：以下 `seal/` 库、`examples/seal_verify` 及 `seal`/`verify` CLI 属于本地 `0.2.0`
+> 开发范围；当前已发布的 Mooncakes `0.1.0` 包尚不包含此功能。既有 `0.1.0` 会话文件无需
+> 迁移即可继续读取、重放与封存。
+
+### 封存清单与原会话的区别
+
+- **会话文件（`.session`）**记录调查的原始事件日志，供后续追加、撤销和重放；但只要篡改后的
+  记录仍符合单调/重放语法规则，单独的 `replay` 无法证明它与先前封存的调查一致。
+- **封存清单（`.seal.json`）**是独立、只读的规范 JSON 清单（`format = "faulttrail-seal"`、
+  `format_version = 1`、`canonical_version = 1`、`digest_algorithm = "sha256"`），分别
+  保存规范提交序列、调查规则、完整事件日志、结构化定位结论、分区 SHA-256 摘要与总摘要。
+- **规范摘要 vs 原始文件哈希**：规范总摘要 `seal_sha256` 仅对逻辑调查内容（UTF-8 无 BOM、
+  固定键顺序紧凑 JSON）计算，因此同一份合法会话采用 LF 或 CRLF 换行、或具有不同保存次数
+  `revision` 时，其规范 `seal_sha256` 完全一致，且 JS 与 Wasm 双后端逐字节一致。`session_revision`
+  与 `raw_session_sha256` 作为独立 `metadata` 记录，不参与 `seal_sha256` 计算。
+
+### 参与绑定与不参与绑定的字段
+
+- **参与绑定（计算进分区摘要与 `seal_sha256`）**：
+  - `sequence_sha256`：`canonical_version`、`commit_count`、`fnv1a64_digest`、完整有序 `commits` 列表。
+  - `rules_sha256`：`canonical_version`、`semantic_version`、`attempt_limit`、`max_observations`、`max_steps`。
+  - `events_sha256`：`canonical_version`、`event_count`、按原顺序排列的全部 `recorded`（含原始 `probe` 类型、完整 `commit`、`attempt`、`may_retry`）与 `retracted` 事件。
+  - `outcome_sha256`：`canonical_version` 及六类结构化 `Outcome` 字段（含候选区间、分支收缩区间、阻塞原因、冲突引用、缺失端点、预算详情）。
+  - `seal_sha256`：绑定 `format`、`format_version`、`canonical_version`、`digest_algorithm`、`session_format_version`、`semantic_version` 及上述四个分区 SHA-256（**不包含** `seal_sha256` 自身，避免循环自引用）。
+- **不参与 `seal_sha256` 计算**：`metadata.session_revision`、`metadata.raw_session_sha256`（仅用于说明文件级保存次数与原始字节差异）；时间、主机名、用户名、仓库绝对路径与环境变量均不写入清单。内存 API 若含非空 `Observation.note` 会被显式拒绝而非静默丢弃。
+
+### 三层可信边界与当前不提供的保证
+
+1. **第一层（文件与封存完整性）**：严格解析清单、校验四个分区摘要与 `seal_sha256`、核对外部
+   `--expected-sha256` 锚点（`MATCH` / `MISMATCH` / `NOT_PROVIDED`），并比对当前会话内容。
+2. **第二层（重放结论一致性）**：调用真实 `Session::replay` 引擎重算基线证据，核对清单声明的
+   `sealed_outcome` 是否与真实重放一致，再对照当前会话结论是否变化。
+3. **第三层（证据来源可信边界）**：SHA-256 **不能**证明测试命令确实运行过，也**不能**证明是谁
+   提交了观察结果；若攻击者同时替换会话与封存清单并重算内部摘要，仅靠内部自校验无法发现。
+   请将 `seal_sha256` 保存在调查目录之外的独立可信位置（如工单、评审记录或只读归档），并在
+   `verify` 时通过 `--expected-sha256` 传入。本阶段不含数字签名、密钥管理或可信时间戳。
+
+### CLI 与双后端示例
+
+```bash
+# 创建独立封存清单（独占创建，默认拒绝覆盖当前会话或任何已有文件/目录）
+moon run --target js cmd/faulttrail -- seal --session s.session --out s.seal.json
+
+# 使用独立保存的外部摘要进行只读核验（支持 --json 输出单行机器可读报告）
+moon run --target js cmd/faulttrail -- verify --session s.session --seal s.seal.json --expected-sha256 <64-hex>
+moon run --target js cmd/faulttrail -- verify --session s.session --seal s.seal.json --expected-sha256 <64-hex> --json
+
+# 双后端（JS / Wasm）纯 MoonBit 封存与核验对照示例（标准输出逐字节一致）
+moon run --target js   examples/seal_verify
+moon run --target wasm examples/seal_verify
+```
 
 ## 用法
 

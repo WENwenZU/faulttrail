@@ -10,11 +10,13 @@
 | `engine/` | 判定引擎：证据分类、边界、候选集合、确定性选点、预算 |
 | `session/` | 会话模型：追加式事件日志、快照、恢复与重放 |
 | `sessionfile/` | 磁盘格式：编码、逐项校验、应用级上限（无 IO） |
+| `seal/` | 证据封存与核验：规范 JSON 编码、SHA-256 分区/总摘要、基线重放、细粒度差异与三层核验（双后端纯 MoonBit，无 IO） |
 | `gitimport/` | 区间规划：first-parent 列表与起止端点的校验（无 IO、无 Git 调用） |
-| `cmd/faulttrail/` | 命令行：参数、退出码、临时文件 + 替换、陈旧 revision 检测 |
+| `cmd/faulttrail/` | 命令行：参数、退出码（0–8）、独占防覆盖写入、陈旧 revision 检测、`seal`/`verify` |
 | `reference/` | 独立的穷举参考模型，只用于对照，不得被产品代码调用 |
 | `crosscheck/` | 白盒对照测试：穷举、随机、场景、预算、重放 |
 | `examples/first_parent/` | 可运行示例 + 真实 `git log --first-parent` 夹具 |
+| `examples/seal_verify/` | 双后端（JS/Wasm）封存、篡改定位与 36 组对照示例 |
 
 产品代码不得依赖 `reference/`；参考模型不得调用 `engine/` 的候选收缩或选点函数。
 
