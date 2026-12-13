@@ -1,9 +1,9 @@
 ///| FaultTrail command line: a manual investigation session over an explicit
-/// oldest-first commit list.
+/// oldest-first commit list or a read-only Git first-parent range.
 ///
-/// The tool does not read a Git repository, does not run a test command and does
-/// not know what the commits contain. It records what the operator observed and
-/// answers with the evidence-compatible candidates plus one next step.
+/// The tool never executes a test command, hook or script in the target
+/// repository. It records what the operator observed and answers with the
+/// evidence-compatible candidates plus one next step.
 ///
 /// Exit codes:
 ///   0  command completed; for `next`, a suggestion or a localisation
@@ -39,39 +39,89 @@ const EXIT_CONFLICT : Int32 = 5
 const EXIT_BUDGET : Int32 = 6
 
 ///|
+fn usage_text() -> String {
+  let out = StringBuilder::StringBuilder()
+  out.write_string(
+    "faulttrail - replayable regression localisation over a linear commit list\n",
+  )
+  out.write_string("\n")
+  out.write_string("usage:\n")
+  out.write_string(
+    "  faulttrail start   --sequence <ids-file> --session <session-file>\n",
+  )
+  out.write_string(
+    "                     [--attempt-limit N] [--max-observations N] [--max-steps N]\n",
+  )
+  out.write_string(
+    "  faulttrail start   --repo <repo> --from <revision> --to <revision> --session <session-file>\n",
+  )
+  out.write_string(
+    "                     [--attempt-limit N] [--max-observations N] [--max-steps N]\n",
+  )
+  out.write_string(
+    "  faulttrail record  --session <session-file> --commit <id>\n",
+  )
+  out.write_string(
+    "                     --probe passed|failed|build-failed|timed-out|skipped|undetermined\n",
+  )
+  out.write_string("                     [--retry]\n")
+  out.write_string(
+    "  faulttrail retract --session <session-file> --observation <id>\n",
+  )
+  out.write_string("  faulttrail next    --session <session-file> [--json]\n")
+  out.write_string("  faulttrail explain --session <session-file>\n")
+  out.write_string("  faulttrail replay  --session <session-file>\n")
+  out.write_string(
+    "  faulttrail export  --session <session-file> [--out <report.md>]\n",
+  )
+  out.write_string("  faulttrail help | --help | -h\n")
+  out.write_string("\n")
+  out.write_string("notes:\n")
+  out.write_string(
+    "  - --sequence and --repo/--from/--to are mutually exclusive.\n",
+  )
+  out.write_string(
+    "  - --sequence reads commit identifiers oldest first, one per line; blank lines\n",
+  )
+  out.write_string("    and lines starting with # are ignored.\n")
+  out.write_string(
+    "  - --repo/--from/--to performs a read-only Git first-parent import, inclusive\n",
+  )
+  out.write_string(
+    "    of both endpoints; it never runs hooks, tests or repository scripts.\n",
+  )
+  out.write_string(
+    "  - next --json prints a single-line JSON object and uses the same exit codes\n",
+  )
+  out.write_string("    as text mode.\n")
+  out.write_string(
+    "  - export writes to stdout when --out is omitted; when --out is given, it\n",
+  )
+  out.write_string(
+    "    refuses to overwrite the session file or any existing file or directory.\n",
+  )
+  out.write_string(
+    "  - session saves write to a sibling temporary file first so a failed save\n",
+  )
+  out.write_string(
+    "    leaves the previous session intact. Disk CLI is supported on JS only.\n",
+  )
+  out.write_string("\n")
+  out.write_string(
+    "exit codes: 0 ok (next: suggestion or located), 1 input/io, 2 usage,\n",
+  )
+  out.write_string(
+    "            3 insufficient, 4 ambiguous, 5 conflict, 6 budget\n",
+  )
+  out.write_string(
+    "            (explain exits 0 once the session file reads; use next for state)\n",
+  )
+  out.to_string()
+}
+
+///|
 fn usage() -> Unit {
-  println(
-    "faulttrail - replayable regression localisation over a linear commit list",
-  )
-  println("")
-  println("usage:")
-  println("  faulttrail start   --sequence <ids-file> --session <session-file>")
-  println(
-    "                     [--attempt-limit N] [--max-observations N] [--max-steps N]",
-  )
-  println("  faulttrail record  --session <session-file> --commit <id>")
-  println(
-    "                     --probe passed|failed|build-failed|timed-out|skipped|undetermined",
-  )
-  println("                     [--retry]")
-  println("  faulttrail retract --session <session-file> --observation <id>")
-  println("  faulttrail next    --session <session-file>")
-  println("  faulttrail explain --session <session-file>")
-  println("  faulttrail replay  --session <session-file>")
-  println("  faulttrail export  --session <session-file> [--out <report.md>]")
-  println("  faulttrail help")
-  println("")
-  println("The ids file lists commit identifiers oldest first, one per line;")
-  println("blank lines and lines starting with # are ignored.")
-  println(
-    "The session file is written next to itself through a temporary file,",
-  )
-  println("so a failed save leaves the previous session intact.")
-  println("")
-  println("exit codes: 0 ok, 1 input/io, 2 usage, 3 insufficient, 4 ambiguous,")
-  println(
-    "            5 conflict, 6 budget (explain returns 0 once the file reads)",
-  )
+  print_text(usage_text())
 }
 
 ///|

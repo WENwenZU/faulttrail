@@ -113,27 +113,36 @@ moon run --target js examples/git_import
 ## 命令行会话
 
 ```bash
-# 方式一：显式提交列表，每行一个标识，从旧到新排列。
+# 方式一：显式提交列表，每行一个标识，从旧到新排列（与 Git 导入互斥，不可混用）。
+# 可选参数：[--attempt-limit N] [--max-observations N] [--max-steps N]
 moon run --target js cmd/faulttrail -- start --sequence ids.txt --session s.session
 
-# 方式二：从本地 Git 仓库只读导入一段 first-parent 区间（两端都包含）。
+# 方式二：从本地 Git 仓库只读导入一段 first-parent 区间（两端都包含，与 --sequence 互斥）。
 # start 会打印两个端点的完整标识，可直接用于下面的 record。
 moon run --target js cmd/faulttrail -- start \
   --repo ../some-repo --from v0 --to v7 --session s.session
 
-# 记录端点、查询建议、跳过、撤销、查看、重放
+# 记录端点、查询建议（支持 --json）、跳过、重试、撤销、查看、重放、导出与帮助
 moon run --target js cmd/faulttrail -- record  --session s.session --commit <start-id> --probe passed
 moon run --target js cmd/faulttrail -- record  --session s.session --commit <end-id>   --probe failed
 moon run --target js cmd/faulttrail -- next    --session s.session
+moon run --target js cmd/faulttrail -- next    --session s.session --json
 moon run --target js cmd/faulttrail -- record  --session s.session --commit <id> --probe skipped
+moon run --target js cmd/faulttrail -- record  --session s.session --commit <id> --probe passed --retry
 moon run --target js cmd/faulttrail -- retract --session s.session --observation 2
 moon run --target js cmd/faulttrail -- explain --session s.session
 moon run --target js cmd/faulttrail -- replay  --session s.session
-moon run --target js cmd/faulttrail -- export  --session s.session --out report.md
+# 导出到尚不存在的新文件（默认拒绝覆盖已有文件；省略 --out 输出到 stdout）
+moon run --target js cmd/faulttrail -- export  --session s.session --out report-new.md
+moon run --target js cmd/faulttrail -- help    # 同样支持 --help 与 -h
 ```
 
 - 提交列表由用户显式给出，一行一个，从旧到新；空行与 `#` 注释被忽略。
-- `record --commit` 接受完整标识或**唯一前缀**；前缀命中多个提交时报错，不会猜。
+- `start` 的 `--sequence` 与 `--repo`/`--from`/`--to` 互斥，不可混用；支持
+  `--attempt-limit`、`--max-observations`、`--max-steps` 三个可选上限参数。
+- `record --commit` 接受完整标识或**唯一前缀**；前缀命中多个提交时报错，不会猜；
+  `--probe` 支持 `passed|failed|build-failed|timed-out|skipped|undetermined`，
+  `--retry` 用于显式允许复测。
 - Git 导入只读取提交标识与顺序：`--from` 必须位于 `--to` 的 first-parent 链上，
   两端都进入序列（位置 0 与最后一位）；合并提交按一个位置处理，因此结果可能落在
   合并提交上。不读作者、邮箱、提交正文，不运行仓库脚本或测试。
@@ -144,13 +153,15 @@ moon run --target js cmd/faulttrail -- export  --session s.session --out report.
 - 保存先写同目录的独占临时文件（唯一名 + `wx`）再替换；失败保留原文件，且不会
   覆盖无关的 `.tmp` 文件。保存前比较磁盘 revision，只能拒绝**已经观察到**的变化，
   不是并发锁；同会话多进程同时写入仍可能丢记录，本轮不支持并发合并。
-- 退出码：0 完成、1 输入/IO、2 用法、3 信息不足、4 歧义、5 冲突、6 预算耗尽。
-  `explain` 只读成功即 0，状态判断用 `next`。
+- 退出码：0 完成（`next` 返回建议或唯一定位）、1 输入/格式/IO/非法操作、2 用法、
+  3 信息不足、4 歧义、5 冲突、6 预算耗尽。`explain` 只要会话文件可读即返回 0，
+  状态判断用 `next`。
 - `next --json` 输出单行 JSON：`outcome`、`candidates`、`next`、`blocked`、
   冲突的两条记录或预算字段；退出码与文本模式一致，便于脚本读取。
 - `export` 生成可分享的脱敏报告：序列、证据表、结果与重放状态，不含会话路径、
-  仓库路径或备注。
-- 命令包声明 `supported_targets = "js"`：磁盘行为只在 JS 后端验证，Wasm 只覆盖核心。
+  仓库路径或备注。不传 `--out` 时输出到 stdout；指定 `--out` 时采用独占创建，
+  默认拒绝覆盖当前会话文件、其他已有文件、链接别名或目录，且不提供覆盖开关。
+- 命令包声明 `supported_targets = "js"`：磁盘 CLI 仅支持 JS 后端，Wasm 只覆盖核心。
 
 ## 用法
 
