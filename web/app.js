@@ -1,23 +1,26 @@
-// FaultTrail Phase 4A.1 verification console.
+// FaultTrail Phase 4B Visual Investigation Workbench controller.
 //
-// State-management invariants:
-//   1. Independent per-slot async generation counters (`sessionSeq`, `manifestSeq`,
-//      `fixtureSeq`) plus `resetEpoch` and `engineEpoch` prevent cross-slot
-//      cancellation and stale async overwrites.
-//   2. Anchor source tracking (`NONE` | `DEMO` | `USER`) isolates built-in demo
-//      anchors from user files without ever silently clearing user-entered
-//      anchors or auto-filling from an imported manifest.
-//   3. Verification state (`lastVerifyJsonBytes`, `lastVerifyDigestKey`, and UI
-//      verify display) is immediately invalidated whenever session bytes,
-//      manifest bytes, expected SHA-256 input, reset epoch, or engine epoch
-//      changes — without discarding still-valid session/analysis/seal outputs
-//      when only the manifest or anchor changes.
+// All investigation, conflict, non-monotone transition, retest, seal, and
+// verification computations are executed live by the MoonBit Wasm engine via
+// `./bridge.js`. JS only manages file/UI state, async epoch isolation, and
+// safe DOM rendering via `./render_workbench.js`.
 
 import {
   FaultTrailWasmBridge,
   MAX_SESSION_BYTES,
   MAX_MANIFEST_BYTES,
 } from "./bridge.js";
+import {
+  clearNode,
+  buildEventModel,
+  renderOverviewCards,
+  renderTimeline,
+  renderCommitInspector,
+  renderConflictsPanel,
+  renderTransitionsPanel,
+  renderRetestPanel,
+  renderSealComparisonPanel,
+} from "./render_workbench.js";
 
 const bridge = new FaultTrailWasmBridge();
 window.__FAULTTRAIL_BRIDGE__ = bridge;
@@ -44,12 +47,29 @@ const state = {
   buildManifest: null,
   fixtures: [],
 
-  // Current input bytes
+  // Current raw input bytes
   sessionBytes: null,
   sessionName: null,
   sessionValidated: false,
   manifestBytes: null,
   manifestName: null,
+
+  // Latest Wasm results for workbench visual modules
+  inspectRes: null,
+  nextRes: null,
+  analyzeRes: null,
+  retestRes: null,
+  sessionSealManifest: null, // Derived from current session ONLY for raw event display; NEVER used as verify baseline!
+  eventModel: buildEventModel(null),
+  verifyRes: null,
+
+  // Interactive workbench selection & cross-highlighting
+  activeTab: "conflicts",
+  selectedCommitIndex: 0,
+  activeWitnessKey: null,
+  highlightCommits: new Set(),
+  highlightObsIds: new Set(),
+  highlightSpan: null,
 
   // Derived raw byte caches (exact Wasm UTF-8 outputs)
   lastOperation: null,
@@ -65,6 +85,7 @@ const el = {
   engineBadge: document.getElementById("engine-badge"),
   engineSummary: document.getElementById("engine-summary"),
   engineInfo: document.getElementById("engine-info"),
+  demoBanner: document.getElementById("demo-banner"),
   fixtureSelect: document.getElementById("fixture-select"),
   fixtureDesc: document.getElementById("fixture-desc"),
   fileSession: document.getElementById("file-session"),
@@ -73,6 +94,17 @@ const el = {
   manifestFileStatus: document.getElementById("manifest-file-status"),
   inputExpectedSha: document.getElementById("input-expected-sha"),
   errorBox: document.getElementById("error-box"),
+  overviewGrid: document.getElementById("overview-grid"),
+  timelineViewport: document.getElementById("timeline-viewport"),
+  transitionsBar: document.getElementById("transitions-bar"),
+  commitSearch: document.getElementById("commit-search"),
+  btnCommitJump: document.getElementById("btn-commit-jump"),
+  commitInspector: document.getElementById("commit-inspector"),
+  paneConflicts: document.getElementById("pane-conflicts"),
+  paneTransitions: document.getElementById("pane-transitions"),
+  paneRetest: document.getElementById("pane-retest"),
+  paneSeal: document.getElementById("pane-seal"),
+  tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
   summaryGrid: document.getElementById("summary-grid"),
   rawOutput: document.getElementById("raw-output"),
   markdownOutput: document.getElementById("markdown-output"),
@@ -93,14 +125,8 @@ const el = {
   dlVerifyJson: document.getElementById("dl-verify-json"),
 };
 
-function clearElement(node) {
-  while (node.firstChild) {
-    node.removeChild(node.firstChild);
-  }
-}
-
 function renderKvGrid(container, items) {
-  clearElement(container);
+  clearNode(container);
   for (const [label, value] of items) {
     const item = document.createElement("div");
     item.className = "kv-item";
@@ -137,13 +163,125 @@ function currentVerifyKey() {
   return `${state.resetEpoch}:${state.engineEpoch}:${state.sessionSeq}:${state.manifestSeq}:${el.inputExpectedSha.value.trim()}`;
 }
 
+function isSessionPending() {
+  return state.localSessionPending || state.fixturePending;
+}
+
+function isManifestPending() {
+  return state.localManifestPending || (state.fixturePending && state.fixtureHasSeal);
+}
+
+function setActiveTab(tabName) {
+  state.activeTab = tabName;
+  for (const btn of el.tabButtons) {
+    const active = btn.dataset.tab === tabName;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  }
+  el.paneConflicts.classList.toggle("is-active", tabName === "conflicts");
+  el.paneTransitions.classList.toggle("is-active", tabName === "transitions");
+  el.paneRetest.classList.toggle("is-active", tabName === "retest");
+  el.paneSeal.classList.toggle("is-active", tabName === "seal");
+}
+
+function clearHighlights() {
+  state.activeWitnessKey = null;
+  state.highlightCommits = new Set();
+  state.highlightObsIds = new Set();
+  state.highlightSpan = null;
+}
+
+function scrollTimelineToCommit(commitIndex) {
+  const node = el.timelineViewport.querySelector(
+    `.commit-node[data-commit-index="${commitIndex}"]`
+  );
+  if (node && typeof node.scrollIntoView === "function") {
+    node.scrollIntoView({ behavior: "instant", block: "nearest", inline: "center" });
+  }
+}
+
+function renderWorkbench() {
+  el.demoBanner.classList.toggle("visible", Boolean(state.activeFixtureId));
+  renderEngineInfo();
+
+  const ctx = {
+    sessionName: state.sessionName,
+    activeFixtureId: state.activeFixtureId,
+    inspectRes: state.inspectRes,
+    nextRes: state.nextRes,
+    analyzeRes: state.analyzeRes,
+    retestRes: state.retestRes,
+    verifyRes: state.verifyRes,
+    anchorSource: state.anchorSource,
+    eventModel: state.eventModel,
+    selectedCommitIndex: state.selectedCommitIndex,
+    activeWitnessKey: state.activeWitnessKey,
+    highlightCommits: state.highlightCommits,
+    highlightObsIds: state.highlightObsIds,
+    highlightSpan: state.highlightSpan,
+  };
+
+  const callbacks = {
+    onSelectCommit: (idx) => {
+      state.selectedCommitIndex = idx;
+      renderWorkbench();
+    },
+    onSelectWitness: (key, w) => {
+      state.activeWitnessKey = key;
+      state.highlightCommits = new Set([w.failed.commit_index, w.passed.commit_index]);
+      state.highlightObsIds = new Set([w.failed.obs_id, w.passed.obs_id]);
+      state.highlightSpan =
+        w.failed.commit_index < w.passed.commit_index
+          ? { lo: w.failed.commit_index, hi: w.passed.commit_index }
+          : null;
+      state.selectedCommitIndex = w.failed.commit_index;
+      renderWorkbench();
+      scrollTimelineToCommit(w.failed.commit_index);
+    },
+    onClearHighlight: () => {
+      clearHighlights();
+      renderWorkbench();
+    },
+    onSelectTransition: (tr) => {
+      state.activeWitnessKey = null;
+      state.highlightCommits = new Set([tr.from_index, tr.to_index]);
+      state.highlightObsIds = new Set([...(tr.from_obs_ids || []), ...(tr.to_obs_ids || [])]);
+      state.highlightSpan = { lo: tr.candidate_span.lo, hi: tr.candidate_span.hi };
+      state.selectedCommitIndex = tr.to_index;
+      renderWorkbench();
+      scrollTimelineToCommit(tr.to_index);
+    },
+    onSelectSuggestion: (s) => {
+      state.activeWitnessKey = null;
+      state.highlightCommits = new Set([s.commit_index]);
+      state.highlightObsIds = new Set(s.related_obs_ids || []);
+      state.highlightSpan = s.related_span
+        ? { lo: s.related_span.lo, hi: s.related_span.hi }
+        : null;
+      state.selectedCommitIndex = s.commit_index;
+      renderWorkbench();
+      scrollTimelineToCommit(s.commit_index);
+    },
+  };
+
+  renderOverviewCards(el.overviewGrid, ctx);
+  renderTimeline(el.timelineViewport, el.transitionsBar, ctx, callbacks);
+  renderCommitInspector(el.commitInspector, ctx);
+  renderConflictsPanel(el.paneConflicts, ctx, callbacks);
+  renderTransitionsPanel(el.paneTransitions, ctx, callbacks);
+  renderRetestPanel(el.paneRetest, ctx, callbacks);
+  renderSealComparisonPanel(el.paneSeal, ctx);
+}
+
 function invalidateVerifyState(reasonText) {
   revokeAllBlobUrls();
+  state.verifyRes = null;
   state.lastVerifyJsonBytes = null;
   state.lastVerifyEpochKey = null;
   if (state.lastOperation === "verify") {
     state.lastOperation = null;
-    el.rawOutput.textContent = reasonText || "Verification invalidated; run Verify Seal for current inputs.";
+    el.rawOutput.textContent =
+      reasonText || "Verification invalidated; run Verify Seal for current inputs.";
     renderKvGrid(el.summaryGrid, [
       ["Operation", "verify"],
       ["Verify Status", "STALE_OR_PENDING"],
@@ -152,11 +290,21 @@ function invalidateVerifyState(reasonText) {
     ]);
   }
   updateControls();
+  renderWorkbench();
 }
 
 function clearAllDerivedOutputs(reasonText) {
   revokeAllBlobUrls();
   state.lastOperation = null;
+  state.inspectRes = null;
+  state.nextRes = null;
+  state.analyzeRes = null;
+  state.retestRes = null;
+  state.sessionSealManifest = null;
+  state.eventModel = buildEventModel(null);
+  state.verifyRes = null;
+  state.selectedCommitIndex = 0;
+  clearHighlights();
   state.lastSealRawBytes = null;
   state.lastAnalysisJsonBytes = null;
   state.lastAnalysisMdBytes = null;
@@ -164,8 +312,9 @@ function clearAllDerivedOutputs(reasonText) {
   state.lastVerifyEpochKey = null;
   el.rawOutput.textContent = reasonText || "No operation executed yet.";
   el.markdownOutput.textContent = "Run Analyze to generate Markdown report.";
-  clearElement(el.summaryGrid);
+  clearNode(el.summaryGrid);
   updateControls();
+  renderWorkbench();
 }
 
 function clearDemoContextOnLocalInput() {
@@ -176,18 +325,10 @@ function clearDemoContextOnLocalInput() {
     el.inputExpectedSha.value = "";
     state.anchorSource = "NONE";
     el.fixtureDesc.textContent =
-      "Switched to local file input: cleared previous demo fixture anchor (expected_anchor is now NOT_PROVIDED unless you enter one).";
+      "已切换至本地文件：自动清除先前内置样例的演示摘要（当前 expected_anchor 为 NOT_PROVIDED）。";
   } else {
     el.fixtureDesc.textContent = "";
   }
-}
-
-function isSessionPending() {
-  return state.localSessionPending || state.fixturePending;
-}
-
-function isManifestPending() {
-  return state.localManifestPending || (state.fixturePending && state.fixtureHasSeal);
 }
 
 function cancelPendingFixture() {
@@ -271,17 +412,89 @@ function triggerDownload(bytes, filename, mimeType) {
   document.body.removeChild(a);
 }
 
-async function initAll() {
+// Compute all session-scoped workbench views via real Wasm (inspect, next,
+// analyze, retest, and internal seal for raw event-log display).
+function computeSessionViews() {
+  if (!state.sessionBytes) return null;
+  const insp = bridge.inspectSession(state.sessionBytes);
+  state.inspectRes = insp;
+  state.sessionValidated = Boolean(insp.ok);
+  if (!insp.ok) {
+    state.nextRes = null;
+    state.analyzeRes = null;
+    state.retestRes = null;
+    state.sessionSealManifest = null;
+    state.eventModel = buildEventModel(null);
+    state.lastAnalysisJsonBytes = null;
+    state.lastAnalysisMdBytes = null;
+    state.lastSealRawBytes = null;
+    return insp;
+  }
+
+  state.nextRes = bridge.next(state.sessionBytes);
+  state.analyzeRes = bridge.analyze(state.sessionBytes);
+  state.retestRes = bridge.retest(state.sessionBytes);
+
+  const rawJson = bridge.exportAnalysisJson(state.sessionBytes);
+  const rawMd = bridge.exportAnalysisMarkdown(state.sessionBytes);
+  state.lastAnalysisJsonBytes = rawJson.ok ? rawJson.bytes : null;
+  state.lastAnalysisMdBytes = rawMd.ok ? rawMd.bytes : null;
+  if (rawMd.ok) {
+    el.markdownOutput.textContent = new TextDecoder("utf-8").decode(rawMd.bytes);
+  }
+
+  // Use canonical seal of current session purely to obtain exact raw events for timeline inspection.
+  // Strictly isolated from external `state.manifestBytes` and `state.anchorSource`.
+  const curSeal = bridge.seal(state.sessionBytes);
+  state.sessionSealManifest = curSeal.ok ? curSeal.result : null;
+  state.eventModel = buildEventModel(state.sessionSealManifest);
+
+  // Choose an informative default selected commit
+  if (state.analyzeRes && state.analyzeRes.ok) {
+    const ana = state.analyzeRes.result;
+    if (ana.conflicts && ana.conflicts.primary_witness) {
+      state.selectedCommitIndex = ana.conflicts.primary_witness.failed.commit_index;
+    } else if (state.nextRes && state.nextRes.ok && state.nextRes.result.outcome === "located") {
+      state.selectedCommitIndex = state.nextRes.result.index;
+    } else {
+      state.selectedCommitIndex = 0;
+    }
+  }
+  return insp;
+}
+
+async function initAll({ autoLoadDefault = false } = {}) {
+  // Phase 4B fix: cancel ALL in-flight fixture & local slot reads and synchronize
+  // both internal state AND visible slot status text so Loading... never lingers.
   state.engineEpoch += 1;
+  state.fixtureSeq += 1;
+  state.sessionSeq += 1;
+  state.manifestSeq += 1;
   state.anchorEditSeq += 1;
   state.localSessionPending = false;
   state.localManifestPending = false;
   state.fixturePending = false;
   state.fixtureHasSeal = false;
+  state.activeFixtureId = null;
+  state.anchorSource = "NONE";
+  state.sessionBytes = null;
+  state.sessionName = null;
+  state.sessionValidated = false;
+  state.manifestBytes = null;
+  state.manifestName = null;
+
+  el.fileSession.value = "";
+  el.fileManifest.value = "";
+  el.inputExpectedSha.value = "";
+  el.fixtureSelect.value = "";
+  el.fixtureDesc.textContent = "";
+  el.sessionFileStatus.textContent = "No session loaded";
+  el.manifestFileStatus.textContent = "No seal manifest loaded";
+
   clearError();
-  clearAllDerivedOutputs("Engine re-initializing; previous outputs cleared.");
+  clearAllDerivedOutputs("Engine initializing; previous outputs cleared.");
   setEngineBadge("warn", "INITIALIZING");
-  el.engineSummary.textContent = "Loading ./faulttrail.wasm...";
+  el.engineSummary.textContent = "正在加载 ./faulttrail.wasm...";
   const myEngineEpoch = state.engineEpoch;
 
   try {
@@ -302,22 +515,23 @@ async function initAll() {
 
   if (!initRes.ok) {
     setEngineBadge("err", "ENGINE UNAVAILABLE");
-    el.engineSummary.textContent = initRes.error ? initRes.error.message : "Wasm init failed";
+    el.engineSummary.textContent = initRes.error ? initRes.error.message : "Wasm 初始化失败";
     showError(`[${initRes.error.source}/${initRes.error.code}] ${initRes.error.message}`);
+    renderWorkbench();
     return;
   }
   setEngineBadge("ok", "WASM READY");
-  el.engineSummary.textContent = `MoonBit Wasm instantiated (${bridge.getStatus().wasmBytes} bytes, ${bridge.getStatus().exports.length} exports)`;
+  el.engineSummary.textContent = `MoonBit Wasm 已就绪（${bridge.getStatus().wasmBytes} bytes，${bridge.getStatus().exports.length} 导出）`;
 
   try {
     const fxResp = await fetch("./fixtures/index.json", { cache: "no-store" });
     if (fxResp.ok && myEngineEpoch === state.engineEpoch) {
       const fxData = await fxResp.json();
       state.fixtures = Array.isArray(fxData.fixtures) ? fxData.fixtures : [];
-      clearElement(el.fixtureSelect);
+      clearNode(el.fixtureSelect);
       const placeholder = document.createElement("option");
       placeholder.value = "";
-      placeholder.textContent = "-- Select a synthetic fixture --";
+      placeholder.textContent = "-- 选择合成演示样例 --";
       el.fixtureSelect.appendChild(placeholder);
       for (const fx of state.fixtures) {
         const opt = document.createElement("option");
@@ -325,9 +539,16 @@ async function initAll() {
         opt.textContent = fx.title;
         el.fixtureSelect.appendChild(opt);
       }
+      if (autoLoadDefault && myEngineEpoch === state.engineEpoch && !state.sessionBytes) {
+        const defFx = state.fixtures.find((f) => f.id === "case_b_conflict") || state.fixtures[0];
+        if (defFx) {
+          el.fixtureSelect.value = defFx.id;
+          await loadSelectedFixture();
+        }
+      }
     }
   } catch (_) {
-    // Fixtures optional when inspecting user files
+    // Fixtures optional when inspecting local files
   }
 }
 
@@ -357,7 +578,7 @@ async function loadSelectedFixture() {
 
   clearError();
   clearAllDerivedOutputs(`Loading synthetic fixture ${fx.id}...`);
-  el.fixtureDesc.textContent = `Loading ${fx.title}...`;
+  el.fixtureDesc.textContent = `正在加载 ${fx.title}...`;
   el.sessionFileStatus.textContent = `Loading ${fx.id}.session...`;
   el.manifestFileStatus.textContent = fx.seal_path
     ? `Loading ${fx.id}.seal.json...`
@@ -414,7 +635,18 @@ async function loadSelectedFixture() {
     }
     el.fixtureDesc.textContent = fx.description;
     updateControls();
+
+    // Immediately compute full live Wasm workbench views
     runInspect();
+    if (fx.id === "case_c_tampered" && state.manifestBytes) {
+      setActiveTab("seal");
+    } else if (fx.id.startsWith("case_d_")) {
+      setActiveTab("retest");
+    } else if (fx.id === "case_e_non_monotone") {
+      setActiveTab("transitions");
+    } else {
+      setActiveTab("conflicts");
+    }
   } catch (err) {
     if (!isCurrent()) return;
     state.fixturePending = false;
@@ -436,7 +668,6 @@ async function handleSessionFileChange(evt) {
   const file = evt.target.files && evt.target.files[0];
   if (!file) return;
 
-  // Cancel any in-flight fixture load and release its owned slots without touching local manifest
   cancelPendingFixture();
   const mySessionSeq = ++state.sessionSeq;
   const myResetEpoch = state.resetEpoch;
@@ -493,7 +724,6 @@ async function handleManifestFileChange(evt) {
   const file = evt.target.files && evt.target.files[0];
   if (!file) return;
 
-  // Cancel any in-flight fixture load and release its owned slots without touching local session
   cancelPendingFixture();
   const myManifestSeq = ++state.manifestSeq;
   const myResetEpoch = state.resetEpoch;
@@ -505,7 +735,6 @@ async function handleManifestFileChange(evt) {
   state.manifestBytes = null;
   state.manifestName = null;
   el.manifestFileStatus.textContent = `Loading ${file.name || "manifest"}...`;
-  // Immediately invalidate ONLY verification state; preserve valid session/analysis/seal exports
   invalidateVerifyState(`Loading seal manifest ${file.name || "file"}; previous verification cleared.`);
 
   const isCurrent = () =>
@@ -531,7 +760,6 @@ async function handleManifestFileChange(evt) {
     state.manifestBytes = new Uint8Array(buf);
     state.manifestName = file.name || "investigation.seal.json";
     el.manifestFileStatus.textContent = `${state.manifestName} (${state.manifestBytes.byteLength} bytes)`;
-    // IMPORTANT: Never auto-fill expectedSha256 from imported manifest!
     invalidateVerifyState(
       `Loaded ${state.manifestName} (${state.manifestBytes.byteLength} bytes). Click Verify Seal to verify against current session.`
     );
@@ -590,10 +818,10 @@ function ensureSessionReady(opName) {
 
 function runInspect() {
   if (!ensureSessionReady("inspect")) return null;
-  const env = bridge.inspectSession(state.sessionBytes);
+  const env = computeSessionViews();
   state.lastOperation = "inspect";
-  state.sessionValidated = Boolean(env.ok);
   updateControls();
+  renderWorkbench();
   const r = env.result || {};
   renderEnvelope(env, [
     ["Operation", "inspect"],
@@ -611,9 +839,11 @@ function runInspect() {
 function runNext() {
   if (!ensureSessionReady("next")) return null;
   const env = bridge.next(state.sessionBytes);
+  state.nextRes = env;
   state.lastOperation = "next";
   state.sessionValidated = Boolean(env.ok);
   updateControls();
+  renderWorkbench();
   const r = env.result || {};
   renderEnvelope(env, [
     ["Operation", "next"],
@@ -631,11 +861,14 @@ function runAnalyze() {
   const env = bridge.analyze(state.sessionBytes);
   const rawJson = bridge.exportAnalysisJson(state.sessionBytes);
   const rawMd = bridge.exportAnalysisMarkdown(state.sessionBytes);
+  state.analyzeRes = env;
   state.lastOperation = "analyze";
   state.sessionValidated = Boolean(env.ok);
   state.lastAnalysisJsonBytes = rawJson.ok ? rawJson.bytes : null;
   state.lastAnalysisMdBytes = rawMd.ok ? rawMd.bytes : null;
   updateControls();
+  setActiveTab("conflicts");
+  renderWorkbench();
   if (rawMd.ok) {
     el.markdownOutput.textContent = new TextDecoder("utf-8").decode(rawMd.bytes);
   } else {
@@ -660,9 +893,12 @@ function runAnalyze() {
 function runRetest() {
   if (!ensureSessionReady("retest")) return null;
   const env = bridge.retest(state.sessionBytes);
+  state.retestRes = env;
   state.lastOperation = "retest";
   state.sessionValidated = Boolean(env.ok);
   updateControls();
+  setActiveTab("retest");
+  renderWorkbench();
   const r = env.result || {};
   const top = Array.isArray(r.suggestions) && r.suggestions[0] ? r.suggestions[0] : null;
   renderEnvelope(env, [
@@ -685,7 +921,12 @@ function runSeal() {
   state.lastOperation = "seal";
   state.sessionValidated = Boolean(env.ok);
   state.lastSealRawBytes = rawSeal.ok ? rawSeal.bytes : null;
+  if (env.ok) {
+    state.sessionSealManifest = env.result;
+    state.eventModel = buildEventModel(env.result);
+  }
   updateControls();
+  renderWorkbench();
   const r = env.result || {};
   const d = r.digests || {};
   renderEnvelope(env, [
@@ -714,6 +955,7 @@ function runVerify() {
   const expected = el.inputExpectedSha.value.trim();
   const env = bridge.verify(state.sessionBytes, state.manifestBytes, expected);
   const rawVer = bridge.exportVerifyJsonRaw(state.sessionBytes, state.manifestBytes, expected);
+  state.verifyRes = env;
   state.lastOperation = "verify";
   if (rawVer.ok) {
     state.lastVerifyJsonBytes = rawVer.bytes;
@@ -723,6 +965,8 @@ function runVerify() {
     state.lastVerifyEpochKey = null;
   }
   updateControls();
+  setActiveTab("seal");
+  renderWorkbench();
   const r = env.result || {};
   const l1 = r.integrity || {};
   const l2 = r.replay || {};
@@ -758,8 +1002,29 @@ function runFullSuite() {
   }
 }
 
+function jumpToCommitByQuery() {
+  const q = el.commitSearch.value.trim();
+  if (!q || !state.analyzeRes || !state.analyzeRes.ok) return;
+  const dists = state.analyzeRes.result.distributions || [];
+  const exact = dists.find((d) => d.commit_id === q);
+  const partial = exact || dists.find((d) => d.commit_id.includes(q));
+  if (partial) {
+    state.selectedCommitIndex = partial.commit_index;
+    renderWorkbench();
+    scrollTimelineToCommit(partial.commit_index);
+  }
+}
+
+for (const btn of el.tabButtons) {
+  btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
+}
+el.btnCommitJump.addEventListener("click", jumpToCommitByQuery);
+el.commitSearch.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") jumpToCommitByQuery();
+});
+
 el.btnReinit.addEventListener("click", () => {
-  initAll();
+  initAll({ autoLoadDefault: false });
 });
 
 el.btnReset.addEventListener("click", () => {
@@ -792,6 +1057,9 @@ el.btnReset.addEventListener("click", () => {
   renderEngineInfo();
 });
 
+el.fixtureSelect.addEventListener("change", () => {
+  if (el.fixtureSelect.value) loadSelectedFixture();
+});
 el.btnLoadFixture.addEventListener("click", loadSelectedFixture);
 el.fileSession.addEventListener("change", handleSessionFileChange);
 el.fileManifest.addEventListener("change", handleManifestFileChange);
@@ -834,11 +1102,16 @@ el.dlVerifyJson.addEventListener("click", () => {
   }
 });
 
-// Expose read-only UI state inspection for browser regression tests (no mutators)
+// Expose read-only UI state inspection for automated browser tests (no mutators)
 window.__FAULTTRAIL_UI_STATE__ = () => ({
   anchorSource: state.anchorSource,
   anchorEditSeq: state.anchorEditSeq,
   activeFixtureId: state.activeFixtureId,
+  activeTab: state.activeTab,
+  selectedCommitIndex: state.selectedCommitIndex,
+  activeWitnessKey: state.activeWitnessKey,
+  highlightedObsIds: Array.from(state.highlightObsIds),
+  highlightedCommits: Array.from(state.highlightCommits),
   sessionName: state.sessionName,
   sessionBytesLen: state.sessionBytes ? state.sessionBytes.byteLength : 0,
   manifestName: state.manifestName,
@@ -856,4 +1129,4 @@ window.__FAULTTRAIL_UI_STATE__ = () => ({
   hasSealCache: Boolean(state.lastSealRawBytes),
 });
 
-initAll();
+initAll({ autoLoadDefault: true });

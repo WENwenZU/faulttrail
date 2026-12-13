@@ -1,99 +1,154 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>FaultTrail — Browser Wasm Engine Verification Console (Phase 4A)</title>
+  <title>FaultTrail — 回归调查与证据复核工作台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230969da'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='16' font-weight='bold' fill='%23ffffff'%3EFT%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <header>
-    <div>
-      <h1>FaultTrail Browser Wasm Engine</h1>
-      <div class="subtitle">Phase 4A Verification Console — Local-Only MoonBit Wasm Computation (Zero Server Upload)</div>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1>FaultTrail 回归调查工作台</h1>
+        <span class="subtitle">纯本地 MoonBit Wasm 驱动 · 零服务端上传 · 证据可重放与篡改可核验</span>
+      </div>
+      <div class="topbar-controls">
+        <span id="engine-badge" class="badge warn">INITIALIZING</span>
+        <span id="engine-summary" class="note">正在加载 ./faulttrail.wasm...</span>
+        <button id="btn-reinit" type="button">重新初始化引擎</button>
+        <button id="btn-reset" type="button">重置工作台</button>
+      </div>
     </div>
-    <span id="engine-badge" class="badge warn">INITIALIZING</span>
   </header>
 
-  <main>
-    <section class="card" aria-label="Engine Status">
-      <h2>1. MoonBit Wasm Engine &amp; Build Info</h2>
-      <div class="row">
-        <button id="btn-reinit" type="button">Re-initialize Wasm</button>
-        <button id="btn-reset" type="button">Reset Inputs &amp; Results</button>
-        <span id="engine-summary" class="note">Loading ./faulttrail.wasm...</span>
-      </div>
-      <div id="engine-info" class="kv-grid"></div>
-    </section>
+  <main class="workspace">
+    <div id="demo-banner" class="demo-banner" role="status">
+      <span id="demo-banner-text">合成演示数据：当前展示由 FaultTrail CLI 生成的合成测试会话，所有结论均由浏览器内真实 MoonBit Wasm 实时计算。</span>
+      <span id="fixture-desc" class="note"></span>
+    </div>
 
-    <section class="card" aria-label="Input Selection">
-      <h2>2. Synthetic Fixtures or Local Files (Raw Bytes Only)</h2>
-      <div class="row">
-        <label for="fixture-select">Synthetic Demo Fixture:</label>
-        <select id="fixture-select">
-          <option value="">-- Select a synthetic fixture --</option>
-        </select>
-        <button id="btn-load-fixture" type="button" class="primary">Load Fixture</button>
-      </div>
-      <div id="fixture-desc" class="note"></div>
+    <!-- 输入与操作工具栏 -->
+    <section class="control-bar" aria-label="调查输入与导出控制">
+      <div class="control-row">
+        <div class="field-group">
+          <label for="fixture-select">内置合成样例：</label>
+          <select id="fixture-select">
+            <option value="">-- 选择合成演示样例 --</option>
+          </select>
+          <button id="btn-load-fixture" type="button" class="primary">加载样例</button>
+        </div>
 
-      <div class="row" style="margin-top: 10px;">
-        <label for="file-session">Local Session (.session):</label>
-        <input id="file-session" type="file" />
-        <span id="session-file-status" class="note">No session loaded</span>
-      </div>
-      <div class="row">
-        <label for="file-manifest">Local Seal Manifest (.json):</label>
-        <input id="file-manifest" type="file" />
-        <span id="manifest-file-status" class="note">No seal manifest loaded</span>
-      </div>
-      <div class="row">
-        <label for="input-expected-sha">Expected SHA-256 (independent anchor, optional):</label>
-        <input
-          id="input-expected-sha"
-          type="text"
-          placeholder="64 lowercase/uppercase hex characters (never auto-filled from manifest)"
-          autocomplete="off"
-          spellcheck="false"
-        />
-      </div>
-    </section>
+        <div class="field-group">
+          <label for="file-session">本地会话 (.session)：</label>
+          <input id="file-session" type="file" />
+          <span id="session-file-status" class="note">No session loaded</span>
+        </div>
 
-    <section class="card" aria-label="Operations">
-      <h2>3. Wasm Engine Operations &amp; Downloads</h2>
-      <div class="row">
-        <button id="btn-inspect" type="button">Inspect</button>
-        <button id="btn-next" type="button">Next (Locate)</button>
-        <button id="btn-analyze" type="button">Analyze</button>
-        <button id="btn-retest" type="button">Retest Suggestions</button>
-        <button id="btn-seal" type="button">Seal</button>
-        <button id="btn-verify" type="button" class="primary">Verify Seal</button>
-        <button id="btn-run-all" type="button">Run Full Suite</button>
+        <div class="field-group">
+          <label for="file-manifest">外部封存清单 (.json)：</label>
+          <input id="file-manifest" type="file" />
+          <span id="manifest-file-status" class="note">No seal manifest loaded</span>
+        </div>
       </div>
-      <div class="row">
-        <button id="dl-session" type="button" disabled>Download Original Session</button>
-        <button id="dl-seal" type="button" disabled>Download Seal JSON</button>
-        <button id="dl-analysis-json" type="button" disabled>Download Analysis JSON</button>
-        <button id="dl-analysis-md" type="button" disabled>Download Analysis Markdown</button>
-        <button id="dl-verify-json" type="button" disabled>Download Verify JSON</button>
+
+      <div class="control-row">
+        <div class="field-group">
+          <label for="input-expected-sha">独立可信摘要 (Expected SHA-256)：</label>
+          <input
+            id="input-expected-sha"
+            type="text"
+            placeholder="可选 64 位十六进制 SHA-256（绝不自动从导入清单回填）"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+
+        <div class="field-group">
+          <button id="btn-inspect" type="button">检查会话</button>
+          <button id="btn-next" type="button">定位 (Next)</button>
+          <button id="btn-analyze" type="button">冲突分析</button>
+          <button id="btn-retest" type="button">复测建议</button>
+          <button id="btn-seal" type="button">生成封存</button>
+          <button id="btn-verify" type="button" class="primary">核验封存</button>
+          <button id="btn-run-all" type="button">全量计算</button>
+        </div>
       </div>
+
+      <div class="control-row">
+        <span class="note">原始导出（直接输出 Wasm 字节，不经 JS 重序列化）：</span>
+        <button id="dl-session" type="button" disabled>下载原始会话</button>
+        <button id="dl-seal" type="button" disabled>下载封存 JSON</button>
+        <button id="dl-analysis-json" type="button" disabled>下载分析 JSON</button>
+        <button id="dl-analysis-md" type="button" disabled>下载分析 Markdown</button>
+        <button id="dl-verify-json" type="button" disabled>下载核验 JSON</button>
+      </div>
+
       <div id="error-box" class="error-box" role="alert"></div>
     </section>
 
-    <section class="card" aria-label="Structured Summary">
-      <h2>4. Structured Summary (Three Trust Layers &amp; Business State)</h2>
+    <!-- 调查概要区 -->
+    <section id="overview-grid" class="overview-grid" aria-label="调查概要"></section>
+
+    <!-- 核心模块一：提交调查时间轴 -->
+    <section class="panel" aria-label="提交调查时间轴">
+      <div class="panel-header">
+        <h2>提交调查时间轴（按真实提交序列顺序）</h2>
+        <div class="field-group">
+          <label for="commit-search">按提交 ID 跳转：</label>
+          <input id="commit-search" type="search" placeholder="输入提交 ID 回车跳转" />
+          <button id="btn-commit-jump" type="button">跳转</button>
+        </div>
+        <div class="legend">
+          <span class="pill st-good">✓ 仅通过</span>
+          <span class="pill st-bad">✕ 仅失败</span>
+          <span class="pill st-mixed">! 同提交冲突</span>
+          <span class="pill st-inconc">? 无确定结果</span>
+          <span class="pill st-unobs">○ 未观察</span>
+          <span class="cn-retract-badge">↺ 含撤回历史</span>
+        </div>
+      </div>
+      <div id="timeline-viewport" class="timeline-viewport"></div>
+      <div id="transitions-bar"></div>
+    </section>
+
+    <!-- 下方双栏详情区 -->
+    <section class="detail-grid" aria-label="证据详情与分析视图">
+      <!-- 左侧：选中提交与原始证据明细 -->
+      <div class="panel">
+        <div class="panel-header">
+          <h2>选中提交与原始观察记录</h2>
+          <span class="note">区分 obs_id、event_pos 与 commit_index</span>
+        </div>
+        <div id="commit-inspector"></div>
+      </div>
+
+      <!-- 右侧：冲突联动 / 非单调区段 / 复测建议 / 封存前后对照 -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="tabs" role="tablist" aria-label="分析视图切换">
+            <button id="tab-conflicts" class="tab-btn is-active" type="button" role="tab" aria-selected="true" data-tab="conflicts">最小冲突证据</button>
+            <button id="tab-transitions" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="transitions">非单调区段</button>
+            <button id="tab-retest" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="retest">复测建议</button>
+            <button id="tab-seal" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="seal">封存前后对照</button>
+          </div>
+        </div>
+        <div id="pane-conflicts" class="tab-pane is-active" role="tabpanel"></div>
+        <div id="pane-transitions" class="tab-pane" role="tabpanel"></div>
+        <div id="pane-retest" class="tab-pane" role="tabpanel"></div>
+        <div id="pane-seal" class="tab-pane" role="tabpanel"></div>
+      </div>
+    </section>
+
+    <!-- 可折叠开发者诊断区（原始 JSON / Markdown / Wasm 引擎构建信息） -->
+    <details class="dev-drawer" id="dev-drawer">
+      <summary>开发者诊断与原始输出（MoonBit Wasm 构建信息 · 原始结构化 JSON · Markdown 报告）</summary>
+      <div id="engine-info" class="kv-grid"></div>
       <div id="summary-grid" class="kv-grid"></div>
-    </section>
-
-    <section class="card" aria-label="Raw Output">
-      <h2>5. Raw Structured Result (MoonBit Wasm Output)</h2>
       <pre id="raw-output">No operation executed yet.</pre>
-    </section>
-
-    <section class="card" aria-label="Markdown Preview">
-      <h2>6. Analysis Markdown Preview (Plain Text)</h2>
       <pre id="markdown-output">Run Analyze to generate Markdown report.</pre>
-    </section>
+    </details>
   </main>
 
   <script type="module" src="./app.js"></script>

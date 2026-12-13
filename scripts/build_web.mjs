@@ -26,7 +26,7 @@ const REQUIRED_FIXTURES = [
   "case_e_non_monotone.session",
   "case_e_non_monotone.seal.json",
 ];
-const STATIC_FILES = ["index.html", "bridge.js", "app.js", "styles.css"];
+const STATIC_FILES = ["index.html", "bridge.js", "render_workbench.js", "app.js", "styles.css"];
 
 function runCmd(cmd, args) {
   return execFileSync(cmd, args, {

@@ -1,62 +1,62 @@
 {
   "schema_version": 1,
-  "note": "Synthetic demo fixtures generated via FaultTrail CLI. Expected SHA-256 values are independent demonstration anchors only; all investigation, analysis, sealing, and verification results are computed live by MoonBit Wasm.",
+  "note": "合成演示数据（由 FaultTrail 真实 CLI 生成）。所有定位、冲突分析、复测建议、规范封存与核验结论均由浏览器内 MoonBit Wasm 实时计算，演示独立摘要仅供对照演示。",
   "fixtures": [
     {
-      "id": "case_a_located",
-      "title": "Case A: Monotone Localization (Located v2)",
-      "description": "3 commits (v0..v2), #0 v0 passed, #1 v2 failed, #2 v1 passed -> Located(v2 @ 2), no conflicts.",
-      "session_path": "./fixtures/case_a_located.session",
-      "seal_path": "./fixtures/case_a_located.seal.json",
-      "demo_expected_sha256": "83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090"
-    },
-    {
       "id": "case_b_conflict",
-      "title": "Case B: Same-Commit & Cross-Commit Conflicts",
-      "description": "5 commits (v0..v4) with v1 mixed (Passed+Failed) plus cross-commit inversions -> 3 conflict pairs, P1 retest v1, sealable & verifiable.",
+      "title": "案例 B：同提交与跨提交冲突共存（默认演示）",
+      "description": "5 个提交（v0..v4），v1 同时存在通过与失败且含跨提交逆序，展示 3 对最小冲突证据与 P1 复测建议。",
       "session_path": "./fixtures/case_b_conflict.session",
       "seal_path": "./fixtures/case_b_conflict.seal.json",
       "demo_expected_sha256": "d6a41ab6d3f12090915dd4bf27d55acc7ba63ccb1489de7c78495c85e79b1ab9"
     },
     {
+      "id": "case_a_located",
+      "title": "案例 A：正常单调回归定位（Located v2）",
+      "description": "3 个提交（v0..v2），v0 通过、v2 失败、v1 通过，单调定位至 v2，无冲突且可完整封存核验。",
+      "session_path": "./fixtures/case_a_located.session",
+      "seal_path": "./fixtures/case_a_located.seal.json",
+      "demo_expected_sha256": "83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090"
+    },
+    {
       "id": "case_c_tampered",
-      "title": "Case C: Historical Evidence Tampering (v2 -> v1)",
-      "description": "Modified copy of Case A (#2 v1 changed passed -> failed) verified against Case A's original seal & anchor -> CHANGED_OR_MISMATCH (exit 7), EVENT_MODIFIED + OUTCOME_CHANGED.",
+      "title": "案例 C：历史证据篡改与结论漂移（v2 → v1）",
+      "description": "将案例 A 观察 #2（v1）由 passed 改为 failed，与原封存对照检出 EVENT_MODIFIED 与 OUTCOME_CHANGED。",
       "session_path": "./fixtures/case_c_tampered.session",
       "seal_path": "./fixtures/case_a_located.seal.json",
       "demo_expected_sha256": "83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090"
     },
     {
+      "id": "case_e_non_monotone",
+      "title": "案例 E：首次故障、恢复与再次故障（非单调）",
+      "description": "6 个提交（v0..v5）呈现通过→通过→失败→失败→通过→失败，展示三段切换区间 [2,2]、[4,4]、[5,5] 与跨提交冲突。",
+      "session_path": "./fixtures/case_e_non_monotone.session",
+      "seal_path": "./fixtures/case_e_non_monotone.seal.json",
+      "demo_expected_sha256": "26635084377f12cb2643c97aed3dfb21a70fb20a027152aa8616ecdc6ffac9cc"
+    },
+    {
       "id": "case_d_retry_forbidden",
-      "title": "Case D1: Retry Forbidden (may_retry=false)",
-      "description": "v0 passed, v1 timed-out (may_retry=false), v2 failed, attempt_limit=3 -> RETRY_FORBIDDEN_BY_OBSERVATION, auto_testable=false.",
+      "title": "案例 D1：禁止重试阻断（may_retry=false）",
+      "description": "v1 超时且禁止重试（attempt_limit=3），验证复测建议标记为禁止自动继续并保留 RETRY_FORBIDDEN_BY_OBSERVATION。",
       "session_path": "./fixtures/case_d_retry_forbidden.session",
       "seal_path": null,
       "demo_expected_sha256": ""
     },
     {
       "id": "case_d_step_budget",
-      "title": "Case D2: Step Budget Exhausted (max_steps=1)",
-      "description": "v0 passed, v2 failed with max_steps=1 -> engine_outcome=budget, step_budget_exhausted=true, exit 8.",
+      "title": "案例 D2：步数预算耗尽（max_steps=1）",
+      "description": "步数上限为 1，引擎返回 budget（exit 6/8），复测建议禁止标记为可自动执行。",
       "session_path": "./fixtures/case_d_step_budget.session",
       "seal_path": null,
       "demo_expected_sha256": ""
     },
     {
       "id": "case_d_obs_budget",
-      "title": "Case D3: Observation Budget Exhausted (max_observations=2)",
-      "description": "v0 passed, v2 failed with max_observations=2 -> observation_budget_exhausted=true, auto_testable=false.",
+      "title": "案例 D3：观察预算耗尽（max_observations=2）",
+      "description": "观察记录容量为 2 且已用尽，复测建议提示人工复核或提高观察预算上限。",
       "session_path": "./fixtures/case_d_obs_budget.session",
       "seal_path": null,
       "demo_expected_sha256": ""
-    },
-    {
-      "id": "case_e_non_monotone",
-      "title": "Case E: Failure, Recovery, and Second Failure",
-      "description": "6 commits (v0..v5): P, P, F, F, P, F -> Good->Bad [2,2], Bad->Good [4,4], Good->Bad [5,5], 2 cross-commit conflict pairs.",
-      "session_path": "./fixtures/case_e_non_monotone.session",
-      "seal_path": "./fixtures/case_e_non_monotone.seal.json",
-      "demo_expected_sha256": "26635084377f12cb2643c97aed3dfb21a70fb20a027152aa8616ecdc6ffac9cc"
     }
   ]
 }
