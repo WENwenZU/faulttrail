@@ -217,6 +217,42 @@ moon run --target js   examples/seal_verify
 moon run --target wasm examples/seal_verify
 ```
 
+## 矛盾证据与不稳定测试分析（本地 0.2.0 开发范围）
+
+> 说明：以下 `analysis/` 库、`examples/conflict_analysis` 及 `analyze`/`retest` CLI 属于本地
+> `0.2.0` 开发范围；当前已发布的 Mooncakes `0.1.0` 尚不包含此功能。旧版封存继续保护其原有规范
+> 调查内容，新增分析结果按固定规则版本（`faulttrail-analysis-v1`）从会话只读派生，旧封存不会
+> 自动认证新分析报告本身。
+
+- **同提交冲突与观察分布**：沿用原有六类 `Probe` 映射，互斥分类为 `UNOBSERVED`、`GOOD_ONLY`、
+  `BAD_ONLY`、`MIXED`、`INCONCLUSIVE_ONLY`；仅当同一提交同时存在有效 `Passed` 与 `Failed` 时
+  才标记为同提交直接冲突（表示为已观察到相反结果与不稳定嫌疑，**不**断言已证明测试随机故障，
+  亦不使用多数投票或无依据概率）。
+- **非单调区段**：按 `Sequence` 顺序提取确定性端点（`GOOD_ONLY` / `BAD_ONLY`），输出 `GOOD_TO_BAD` /
+  `BAD_TO_GOOD` 的候选范围 `[i+1, j]` 及区间内未测/非决定性/混合空缺计数，不插值、不压缩为唯一故障点。
+- **最小冲突证据**：单边界模型下任何不一致证据集的最小冲突子集基数恒为 `2`（同提交 `i == j` 或
+  跨提交倒置 `i < j`）；精确计数采用受检 `Int64` 前缀统计（无需展开 `O(m²)` 证据对），代表证据列表
+  有界并显式标记 `witnesses_truncated`。
+- **确定性复测建议（`retest`）**：独立于原有 `next`，固定优先级为 `P1`（同提交冲突人工复核）>
+  `P2`（跨提交倒置最近边界端点人工复核）> `P3`（最宽转换区间的可测中点），明确区分人工复核与原引擎
+  `attempt_limit` 限制，绝不自动执行测试或修改会话。
+
+```bash
+# 只读分析（退出码：0 无冲突、5 存在有效冲突、8 不完整/受限、1 输入/IO 错误、2 用法错误）
+moon run --target js cmd/faulttrail -- analyze --session s.session
+moon run --target js cmd/faulttrail -- analyze --session s.session --json
+moon run --target js cmd/faulttrail -- analyze --session s.session --markdown --out analysis.md
+moon run --target js cmd/faulttrail -- analyze --session s.session --json     --out analysis.json
+
+# 确定性复测建议（只读；会话可读即返回 0，不完整返回 8）
+moon run --target js cmd/faulttrail -- retest  --session s.session
+moon run --target js cmd/faulttrail -- retest  --session s.session --json
+
+# 双后端（JS / Wasm）纯 MoonBit 冲突分析与压力示例（标准输出逐字节一致）
+moon run --target js   examples/conflict_analysis
+moon run --target wasm examples/conflict_analysis
+```
+
 ## 用法
 
 ```moonbit

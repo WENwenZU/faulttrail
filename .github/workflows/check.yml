@@ -59,6 +59,12 @@ jobs:
           moon run --target wasm examples/seal_verify > seal_wasm.out
           diff -u seal_js.out seal_wasm.out
           rm -f seal_js.out seal_wasm.out
+      - name: Conflict analysis example (js & wasm parity)
+        run: |
+          moon run --target js examples/conflict_analysis > analysis_js.out
+          moon run --target wasm examples/conflict_analysis > analysis_wasm.out
+          diff -u analysis_js.out analysis_wasm.out
+          rm -f analysis_js.out analysis_wasm.out
       - name: CLI help entrypoints
         run: |
           moon run --target js cmd/faulttrail -- help
