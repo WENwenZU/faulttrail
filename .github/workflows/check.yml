@@ -6,67 +6,94 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install MoonBit
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.21.0"
+      - name: Install MoonBit RC2
         env:
           MOONBIT_INSTALL_VERSION: 1.0.0-rc2+ca74ebe6d
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
-      - name: Toolchain
+      - name: Verify exact MoonBit RC2 toolchain
+        shell: bash
         run: |
           moon version --all
-          actual=$(moonc -v)
-          echo "$actual"
-          case "$actual" in
-            *"1.0.0-rc2+ca74ebe6d"*) ;;
-            *)
-              echo "::error title=unexpected moonc version::expected 1.0.0-rc2+ca74ebe6d, got $actual"
-              exit 1
-              ;;
-          esac
+          actual="$(moonc -v | tr -d '\r')"
+          echo "moonc -v: $actual"
+          if [[ ! "$actual" =~ ^v1\.0\.0-rc2\+ca74ebe6d(\ \([0-9]{4}-[0-9]{2}-[0-9]{2}\))?$ ]]; then
+            echo "::error title=unexpected moonc version::expected v1.0.0-rc2+ca74ebe6d, got $actual"
+            exit 1
+          fi
       - name: Update registry
         run: moon update
       - name: Format check
         run: moon fmt --check
-      - name: Interfaces are up to date
+      - name: Generated interfaces are up to date
         run: |
           moon info
           git diff --exit-code
-      - name: Check (js)
+      - name: Strict check (js)
         run: moon check --target js --deny-warn
-      - name: Check (wasm)
+      - name: Strict check (wasm)
         run: moon check --target wasm --deny-warn
       - name: Build (js)
         run: moon build --target js
-      - name: Build (wasm)
-        run: moon build --target wasm
+      - name: Build (wasm debug & release)
+        run: |
+          moon build --target wasm
+          moon build --target wasm --release
       - name: Test (js)
         run: moon test --target js
       - name: Test (wasm)
         run: moon test --target wasm
-      - name: First-parent fixture example
-        run: moon run --target js examples/first_parent
-      - name: Git import example
-        run: moon run --target js examples/git_import
-      - name: Seal verify example (js & wasm parity)
+      - name: First-parent and Git import examples
         run: |
-          moon run --target js examples/seal_verify > seal_js.out
-          moon run --target wasm examples/seal_verify > seal_wasm.out
-          diff -u seal_js.out seal_wasm.out
-          rm -f seal_js.out seal_wasm.out
-      - name: Conflict analysis example (js & wasm parity)
+          moon run --target js examples/first_parent
+          moon run --target js examples/git_import
+      - name: Dual-target examples byte parity (seal_verify & conflict_analysis)
         run: |
-          moon run --target js examples/conflict_analysis > analysis_js.out
-          moon run --target wasm examples/conflict_analysis > analysis_wasm.out
-          diff -u analysis_js.out analysis_wasm.out
-          rm -f analysis_js.out analysis_wasm.out
-      - name: CLI help entrypoints
+          moon run --target js examples/seal_verify > seal_js.bin
+          moon run --target wasm examples/seal_verify > seal_wasm.bin
+          cmp seal_js.bin seal_wasm.bin
+          rm -f seal_js.bin seal_wasm.bin
+          moon run --target js examples/conflict_analysis > ana_js.bin
+          moon run --target wasm examples/conflict_analysis > ana_wasm.bin
+          cmp ana_js.bin ana_wasm.bin
+          rm -f ana_js.bin ana_wasm.bin
+      - name: CLI help entrypoints and README smoke test
         run: |
           moon run --target js cmd/faulttrail -- help
           moon run --target js cmd/faulttrail -- --help
           moon run --target js cmd/faulttrail -- -h
+          node scripts/readme_smoke.mjs
+      - name: Build static web workbench (real Wasm)
+        run: node scripts/build_web.mjs
+      - name: Real Chrome Wasm/CLI parity and browser regressions
+        run: |
+          node scripts/wasm_cli_parity.mjs
+          node scripts/browser_regression.mjs
+          node scripts/workbench_regression.mjs
+      - name: Candidate package archive content check
+        shell: bash
+        run: |
+          moon package
+          zip_file="$(ls -1 _build/publish/WENwenZU-faulttrail-*.zip | head -n 1)"
+          test -f "$zip_file"
+          unzip -l "$zip_file"
+          unzip -Z1 "$zip_file" | grep -qx "moon.mod"
+          unzip -Z1 "$zip_file" | grep -qx "LICENSE"
+          unzip -Z1 "$zip_file" | grep -qx "README.md"
+          if unzip -Z1 "$zip_file" | grep -Eq '^(\.git/|\.mooncakes/|_build/|web/dist/)'; then
+            echo "::error::forbidden cache/build artifact found in candidate archive"
+            exit 1
+          fi

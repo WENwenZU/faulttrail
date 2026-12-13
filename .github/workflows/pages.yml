@@ -1,0 +1,69 @@
+name: pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.21.0"
+      - name: Install MoonBit RC2
+        env:
+          MOONBIT_INSTALL_VERSION: 1.0.0-rc2+ca74ebe6d
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Verify exact MoonBit RC2 toolchain
+        shell: bash
+        run: |
+          moon version --all
+          actual="$(moonc -v | tr -d '\r')"
+          echo "moonc -v: $actual"
+          if [[ ! "$actual" =~ ^v1\.0\.0-rc2\+ca74ebe6d(\ \([0-9]{4}-[0-9]{2}-[0-9]{2}\))?$ ]]; then
+            echo "::error title=unexpected moonc version::expected v1.0.0-rc2+ca74ebe6d, got $actual"
+            exit 1
+          fi
+      - name: Update registry
+        run: moon update
+      - name: Build static web workbench
+        run: node scripts/build_web.mjs
+      - name: Verify static bundle contents
+        run: |
+          test -f web/dist/index.html
+          test -f web/dist/faulttrail.wasm
+          test -f web/dist/bridge.js
+          test -f web/dist/render_workbench.js
+          test -f web/dist/app.js
+          test -f web/dist/styles.css
+          test -f web/dist/fixtures/index.json
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+      - name: Upload Pages artifact (web/dist only)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
