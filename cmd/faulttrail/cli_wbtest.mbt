@@ -106,7 +106,11 @@ test "help entrypoints (help, --help, -h) all succeed and list all implemented o
   assert_true(text.contains("6 budget"))
   assert_true(text.contains("7 verify mismatch/changed"))
   assert_true(text.contains("8 unsupported"))
-  assert_true(text.contains("explain/retest exit 0"))
+  assert_true(
+    text.contains(
+      "explain exits 0 once read; retest exits 0 when complete, 8 if incomplete",
+    ),
+  )
 }
 
 ///|

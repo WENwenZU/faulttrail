@@ -154,10 +154,10 @@ fn usage_text() -> String {
     "            5 conflict (next/analyze), 6 budget, 7 verify mismatch/changed,\n",
   )
   out.write_string(
-    "            8 unsupported version/algorithm or incomplete verify/analyze\n",
+    "            8 unsupported version/algorithm or incomplete verify/analyze/retest\n",
   )
   out.write_string(
-    "            (explain/retest exit 0 once the session reads cleanly; use next/analyze for state)\n",
+    "            (explain exits 0 once read; retest exits 0 when complete, 8 if incomplete)\n",
   )
   out.to_string()
 }
@@ -1089,7 +1089,7 @@ fn print_analysis_text(report : @analysis.AnalysisReport) -> Unit {
     "commits: \{report.commit_count}, events: \{report.total_events}, active: \{report.active_observations}, retracted: \{report.retracted_observations}",
   )
   println(
-    "engine_outcome: \{report.engine_outcome_kind}, monotone_feasible: \{report.monotone_feasible}, has_sufficient_endpoints: \{report.has_sufficient_endpoints}, incomplete: \{report.incomplete}",
+    "engine_outcome: \{report.engine_outcome_kind}, monotone_feasible: \{report.monotone_feasible}, has_sufficient_endpoints: \{report.has_sufficient_endpoints}, observation_budget_exhausted: \{report.observation_budget_exhausted}, step_budget_exhausted: \{report.step_budget_exhausted}, incomplete: \{report.incomplete}",
   )
   println("distributions:")
   for d in report.distributions {

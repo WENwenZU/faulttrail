@@ -64,6 +64,7 @@ pub(all) struct CommitDistribution {
   active_failed_ids : Array[Int32]
   classification : CommitEvidenceClass
   has_direct_conflict : Bool
+  retry_forbidden : Bool
   flakiness_status : String
 }
 
@@ -151,6 +152,7 @@ pub(all) struct ConflictSummary {
   same_commit_witnesses : Array[ConflictWitness]
   cross_commit_witnesses : Array[ConflictWitness]
   witnesses_truncated : Bool
+  witness_scan_incomplete : Bool
 }
 
 ///|
@@ -199,6 +201,8 @@ pub(all) struct AnalysisReport {
   engine_outcome : @engine.Outcome
   has_sufficient_endpoints : Bool
   monotone_feasible : Bool
+  observation_budget_exhausted : Bool
+  step_budget_exhausted : Bool
   distributions : Array[CommitDistribution]
   transitions : Array[TransitionSegment]
   mixed_indices : Array[Int32]

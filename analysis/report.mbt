@@ -18,16 +18,24 @@ pub fn analyze_session(
     dist_state.distributions,
   )
   let conflicts = compute_conflicts(ids, dist_state, witness_limit)
+  let engine_outcome = session.outcome()
+  let step_budget_exhausted = engine_outcome is @engine.Budget(_)
+  // Match Engine::accept: observation budget counts all recorded observations
+  // (including retracted ones), never restored by retraction.
+  let total_recorded = session.observations().length()
+  let observation_budget_exhausted = total_recorded >=
+    session.limits().max_observations
   let (suggestions, suggestions_truncated) = build_retest_suggestions(
     dist_state.distributions,
     transitions,
-    conflicts,
     session.attempt_limit(),
+    observation_budget_exhausted,
+    step_budget_exhausted,
     suggestion_limit,
   )
-  let engine_outcome = session.outcome()
-  let is_budget = engine_outcome is @engine.Budget(_)
-  let incomplete = conflicts.count_overflowed || is_budget
+  let incomplete = conflicts.count_overflowed ||
+    conflicts.witness_scan_incomplete ||
+    step_budget_exhausted
 
   {
     schema_version: ANALYSIS_SCHEMA_VERSION,
@@ -40,6 +48,8 @@ pub fn analyze_session(
     engine_outcome,
     has_sufficient_endpoints: dist_state.has_any_good && dist_state.has_any_bad,
     monotone_feasible: conflicts.monotone_feasible,
+    observation_budget_exhausted,
+    step_budget_exhausted,
     distributions: dist_state.distributions,
     transitions,
     mixed_indices,
@@ -201,7 +211,7 @@ pub fn analysis_report_json(report : AnalysisReport) -> String {
     ",\"commit_count\":\{report.commit_count},\"total_events\":\{report.total_events},\"active_observations\":\{report.active_observations},\"retracted_observations\":\{report.retracted_observations}",
   )
   out.write_string(
-    ",\"engine_outcome\":\{j_str(report.engine_outcome_kind)},\"has_sufficient_endpoints\":\{j_bool(report.has_sufficient_endpoints)},\"monotone_feasible\":\{j_bool(report.monotone_feasible)},\"incomplete\":\{j_bool(report.incomplete)}",
+    ",\"engine_outcome\":\{j_str(report.engine_outcome_kind)},\"has_sufficient_endpoints\":\{j_bool(report.has_sufficient_endpoints)},\"monotone_feasible\":\{j_bool(report.monotone_feasible)},\"observation_budget_exhausted\":\{j_bool(report.observation_budget_exhausted)},\"step_budget_exhausted\":\{j_bool(report.step_budget_exhausted)},\"incomplete\":\{j_bool(report.incomplete)}",
   )
 
   // Distributions
@@ -218,7 +228,7 @@ pub fn analysis_report_json(report : AnalysisReport) -> String {
     out.write_string(",\"active_failed_ids\":")
     write_int_array(out, d.active_failed_ids)
     out.write_string(
-      ",\"classification\":\{j_str(d.classification.code())},\"has_direct_conflict\":\{j_bool(d.has_direct_conflict)},\"flakiness_status\":\{j_str(d.flakiness_status)}}",
+      ",\"classification\":\{j_str(d.classification.code())},\"has_direct_conflict\":\{j_bool(d.has_direct_conflict)},\"retry_forbidden\":\{j_bool(d.retry_forbidden)},\"flakiness_status\":\{j_str(d.flakiness_status)}}",
     )
   }
   out.write_string("]")
@@ -249,7 +259,7 @@ pub fn analysis_report_json(report : AnalysisReport) -> String {
   // Conflicts
   let c = report.conflicts
   out.write_string(
-    ",\"conflicts\":{\"monotone_feasible\":\{j_bool(c.monotone_feasible)},\"has_conflict\":\{j_bool(c.has_conflict)},\"same_commit_conflict_commits\":\{c.same_commit_conflict_commits},\"cross_commit_conflict_pairs\":\{c.cross_commit_conflict_pairs},\"same_commit_observation_pairs\":\{c.same_commit_observation_pairs},\"cross_commit_observation_pairs\":\{c.cross_commit_observation_pairs},\"total_observation_pairs\":\{c.total_observation_pairs},\"count_overflowed\":\{j_bool(c.count_overflowed)},\"witnesses_truncated\":\{j_bool(c.witnesses_truncated)},\"primary_witness\":",
+    ",\"conflicts\":{\"monotone_feasible\":\{j_bool(c.monotone_feasible)},\"has_conflict\":\{j_bool(c.has_conflict)},\"same_commit_conflict_commits\":\{c.same_commit_conflict_commits},\"cross_commit_conflict_pairs\":\{c.cross_commit_conflict_pairs},\"same_commit_observation_pairs\":\{c.same_commit_observation_pairs},\"cross_commit_observation_pairs\":\{c.cross_commit_observation_pairs},\"total_observation_pairs\":\{c.total_observation_pairs},\"count_overflowed\":\{j_bool(c.count_overflowed)},\"witnesses_truncated\":\{j_bool(c.witnesses_truncated)},\"witness_scan_incomplete\":\{j_bool(c.witness_scan_incomplete)},\"primary_witness\":",
   )
   match c.primary_witness {
     Some(w) => write_witness_json(out, w)
@@ -290,7 +300,7 @@ pub fn analysis_report_json(report : AnalysisReport) -> String {
 pub fn retest_suggestions_json(report : AnalysisReport) -> String {
   let out = StringBuilder::StringBuilder()
   out.write_string(
-    "{\"schema_version\":\{report.schema_version},\"analysis_rules\":\{j_str(report.analysis_rules)},\"engine_outcome\":\{j_str(report.engine_outcome_kind)},\"monotone_feasible\":\{j_bool(report.monotone_feasible)},\"has_conflict\":\{j_bool(report.conflicts.has_conflict)},\"suggestions_truncated\":\{j_bool(report.suggestions_truncated)},\"suggestion_count\":\{report.suggestions.length()},\"suggestions\":[",
+    "{\"schema_version\":\{report.schema_version},\"analysis_rules\":\{j_str(report.analysis_rules)},\"engine_outcome\":\{j_str(report.engine_outcome_kind)},\"monotone_feasible\":\{j_bool(report.monotone_feasible)},\"has_conflict\":\{j_bool(report.conflicts.has_conflict)},\"observation_budget_exhausted\":\{j_bool(report.observation_budget_exhausted)},\"step_budget_exhausted\":\{j_bool(report.step_budget_exhausted)},\"incomplete\":\{j_bool(report.incomplete)},\"suggestions_truncated\":\{j_bool(report.suggestions_truncated)},\"suggestion_count\":\{report.suggestions.length()},\"suggestions\":[",
   )
   for i = 0; i < report.suggestions.length(); i = i + 1 {
     if i > 0 {

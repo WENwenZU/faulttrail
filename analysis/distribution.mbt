@@ -41,6 +41,7 @@ fn build_distributions(session : @session.Session) -> DistState {
   let c_timed_out : Array[Int32] = Array::make(n, 0)
   let c_skipped : Array[Int32] = Array::make(n, 0)
   let c_undetermined : Array[Int32] = Array::make(n, 0)
+  let retry_forbidden : Array[Bool] = Array::make(n, false)
 
   let passed_ids : Array[Array[Int32]] = []
   let failed_ids : Array[Array[Int32]] = []
@@ -90,12 +91,30 @@ fn build_distributions(session : @session.Session) -> DistState {
                 })
                 has_any_bad = true
               }
-              @engine.BuildFailed =>
+              @engine.BuildFailed => {
                 c_build_failed[idx] = c_build_failed[idx] + 1
-              @engine.TimedOut => c_timed_out[idx] = c_timed_out[idx] + 1
-              @engine.Skipped => c_skipped[idx] = c_skipped[idx] + 1
-              @engine.Undetermined =>
+                if !obs.may_retry {
+                  retry_forbidden[idx] = true
+                }
+              }
+              @engine.TimedOut => {
+                c_timed_out[idx] = c_timed_out[idx] + 1
+                if !obs.may_retry {
+                  retry_forbidden[idx] = true
+                }
+              }
+              @engine.Skipped => {
+                c_skipped[idx] = c_skipped[idx] + 1
+                if !obs.may_retry {
+                  retry_forbidden[idx] = true
+                }
+              }
+              @engine.Undetermined => {
                 c_undetermined[idx] = c_undetermined[idx] + 1
+                if !obs.may_retry {
+                  retry_forbidden[idx] = true
+                }
+              }
             }
           } else {
             retracted_obs[idx] = retracted_obs[idx] + 1
@@ -147,6 +166,7 @@ fn build_distributions(session : @session.Session) -> DistState {
       active_failed_ids: failed_ids[i],
       classification,
       has_direct_conflict,
+      retry_forbidden: retry_forbidden[i],
       flakiness_status,
     })
   }

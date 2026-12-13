@@ -105,8 +105,11 @@ fn compute_conflicts(
   let failed_commits : Array[Int32] = []
   let passed_commits : Array[Int32] = []
   let same_witnesses : Array[ConflictWitness] = []
+  let mut exact_min_cross : (Int32, Int32, Int32)? = None // (dist, fi, pi)
+  let mut last_failed_idx : Int32 = -1
 
-  // Single O(n) pass for exact checked counts + same-commit witnesses
+  // Single O(n) pass for exact checked counts, same-commit witnesses, and
+  // exact global minimum cross-commit witness (via last_failed_idx).
   for i = 0; i < n; i = i + 1 {
     let f_slots = state.active_failed_slots[i]
     let p_slots = state.active_passed_slots[i]
@@ -119,6 +122,20 @@ fn compute_conflicts(
       )
       let added = checked_mul_i64(prefix_failed_obs, pc, overflow)
       cross_obs_pairs = checked_add_i64(cross_obs_pairs, added, overflow)
+      if last_failed_idx >= 0 {
+        let dist = i - last_failed_idx
+        match exact_min_cross {
+          None => exact_min_cross = Some((dist, last_failed_idx, i))
+          Some((bd, bfi, bpi)) =>
+            if dist < bd ||
+              (
+                dist == bd &&
+                (last_failed_idx < bfi || (last_failed_idx == bfi && i < bpi))
+              ) {
+              exact_min_cross = Some((dist, last_failed_idx, i))
+            }
+        }
+      }
     }
 
     if fc > 0L && pc > 0L {
@@ -134,6 +151,7 @@ fn compute_conflicts(
 
     if fc > 0L {
       failed_commits.push(i)
+      last_failed_idx = i
       prefix_failed_commits = prefix_failed_commits + 1L
       prefix_failed_obs = checked_add_i64(prefix_failed_obs, fc, overflow)
     }
@@ -241,12 +259,23 @@ fn compute_conflicts(
     best_collected = []
   }
 
+  // Exact global primary witness comes from O(n) scan (unaffected by
+  // witness_limit or cross_scan_truncated).
   let primary_witness : ConflictWitness? = if same_witnesses.length() > 0 {
     Some(same_witnesses[0])
-  } else if cross_witnesses.length() > 0 {
-    Some(cross_witnesses[0])
   } else {
-    None
+    match exact_min_cross {
+      Some((_, fi, pi)) =>
+        Some(
+          make_witness(
+            CrossCommitInversion,
+            ids,
+            state.active_failed_slots[fi][0],
+            state.active_passed_slots[pi][0],
+          ),
+        )
+      None => None
+    }
   }
 
   let returned_total = same_witnesses.length().to_int64() +
@@ -267,5 +296,6 @@ fn compute_conflicts(
     same_commit_witnesses: same_witnesses,
     cross_commit_witnesses: cross_witnesses,
     witnesses_truncated,
+    witness_scan_incomplete: cross_scan_truncated,
   }
 }

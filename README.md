@@ -244,7 +244,7 @@ moon run --target js cmd/faulttrail -- analyze --session s.session --json
 moon run --target js cmd/faulttrail -- analyze --session s.session --markdown --out analysis.md
 moon run --target js cmd/faulttrail -- analyze --session s.session --json     --out analysis.json
 
-# 确定性复测建议（只读；会话可读即返回 0，不完整返回 8）
+# 确定性复测建议（只读；完成退出 0，引擎步数预算耗尽或分析不完整退出 8，输入/IO 错误退出 1，用法错误退出 2）
 moon run --target js cmd/faulttrail -- retest  --session s.session
 moon run --target js cmd/faulttrail -- retest  --session s.session --json
 
