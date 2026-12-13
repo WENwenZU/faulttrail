@@ -1,14 +1,37 @@
 ///| Independent brute-force reference model for deterministic retest suggestions
-/// (P1/P2/P3), verifying `may_retry`, global budgets, and witness_limit
-/// independence across all 3905 exhaustive states, 120 retry/budget combinations,
-/// and all Chief Engineer Phase 3.1 counterexamples.
+/// (P1/P2/P3), verifying `may_retry`, global budgets, observation ID vs event
+/// index separation under retractions, and `witness_limit` independence across
+/// all 3905 exhaustive states, 140 stratified retry/budget/conflict cases,
+/// and all Chief Engineer Phase 3.1/3.2 counterexamples.
 
 ///|
 priv struct RefRetestItem {
   priority : String // "P1" | "P2" | "P3"
   commit_index : Int32
   auto_testable : Bool
-  primary_reason : String
+  guidance : String
+  reason_codes : Array[String]
+  obs_ids : Array[Int32]
+}
+
+///|
+fn ref_push_unique_str(arr : Array[String], v : String) -> Unit {
+  for x in arr {
+    if x == v {
+      return
+    }
+  }
+  arr.push(v)
+}
+
+///|
+fn ref_push_unique_i32(arr : Array[Int32], v : Int32) -> Unit {
+  for x in arr {
+    if x == v {
+      return
+    }
+  }
+  arr.push(v)
 }
 
 ///|
@@ -33,36 +56,71 @@ fn ref_compute_retest(
   let step_budget_exhausted = session.outcome() is @engine.Budget(_)
   let global_blocked = obs_budget_exhausted || step_budget_exhausted
 
-  // Per-commit raw counts
+  // Per-commit raw counts and earliest active Passed/Failed observation IDs
   let has_p : Array[Bool] = Array::make(n, false)
   let has_f : Array[Bool] = Array::make(n, false)
+  let first_p_id : Array[Int32] = Array::make(n, -1)
+  let first_f_id : Array[Int32] = Array::make(n, -1)
   let act_cnt : Array[Int32] = Array::make(n, 0)
   let forbid : Array[Bool] = Array::make(n, false)
   for obs in active {
     let i = obs.index
     act_cnt[i] = act_cnt[i] + 1
     match obs.probe {
-      @engine.Passed => has_p[i] = true
-      @engine.Failed => has_f[i] = true
+      @engine.Passed => {
+        has_p[i] = true
+        if first_p_id[i] < 0 {
+          first_p_id[i] = obs.id
+        }
+      }
+      @engine.Failed => {
+        has_f[i] = true
+        if first_f_id[i] < 0 {
+          first_f_id[i] = obs.id
+        }
+      }
       _ => if !obs.may_retry { forbid[i] = true }
     }
   }
 
   let out : Array[RefRetestItem] = []
   let mut truncated = false
-  let seen : Array[Bool] = Array::make(n, false)
   let push_ref = fn(
     priority : String,
     idx : Int32,
     auto_testable : Bool,
-    primary_reason : String,
+    guidance : String,
+    reasons : Array[String],
+    obs_ids : Array[Int32],
   ) -> Unit {
-    if seen[idx] {
-      return
+    for pos = 0; pos < out.length(); pos = pos + 1 {
+      if out[pos].commit_index == idx {
+        for r in reasons {
+          ref_push_unique_str(out[pos].reason_codes, r)
+        }
+        for oid in obs_ids {
+          ref_push_unique_i32(out[pos].obs_ids, oid)
+        }
+        return
+      }
     }
     if out.length() < limit {
-      seen[idx] = true
-      out.push({ priority, commit_index: idx, auto_testable, primary_reason, })
+      let rc : Array[String] = []
+      for r in reasons {
+        ref_push_unique_str(rc, r)
+      }
+      let oids : Array[Int32] = []
+      for oid in obs_ids {
+        ref_push_unique_i32(oids, oid)
+      }
+      out.push({
+        priority,
+        commit_index: idx,
+        auto_testable,
+        guidance,
+        reason_codes: rc,
+        obs_ids: oids,
+      })
     } else {
       truncated = true
     }
@@ -71,7 +129,17 @@ fn ref_compute_retest(
   // P1: same-commit direct conflicts in ascending commit index order
   for i = 0; i < n; i = i + 1 {
     if has_p[i] && has_f[i] {
-      push_ref("P1", i, false, "SAME_COMMIT_DIRECT_CONFLICT")
+      let reasons : Array[String] = ["SAME_COMMIT_DIRECT_CONFLICT"]
+      if obs_budget_exhausted {
+        reasons.push("OBSERVATION_BUDGET_EXHAUSTED")
+      }
+      if step_budget_exhausted {
+        reasons.push("ENGINE_STEP_BUDGET_EXHAUSTED")
+      }
+      push_ref("P1", i, false, "manual_review_required", reasons, [
+        first_f_id[i],
+        first_p_id[i],
+      ])
     }
   }
 
@@ -90,12 +158,16 @@ fn ref_compute_retest(
         continue
       }
       let dist = p.index - f.index
-      // Update failed endpoint f.index
+      // Update failed endpoint f.index (failed-side wins on equal distance over passed-side)
       let fi = f.index
       if dist < p2_dist[fi] ||
         (
           dist == p2_dist[fi] &&
-          (f.id < p2_fid[fi] || (f.id == p2_fid[fi] && p.id < p2_pid[fi]))
+          (
+            !p2_is_failed[fi] ||
+            f.id < p2_fid[fi] ||
+            (f.id == p2_fid[fi] && p.id < p2_pid[fi])
+          )
         ) {
         p2_dist[fi] = dist
         p2_fid[fi] = f.id
@@ -141,12 +213,21 @@ fn ref_compute_retest(
     p2_list[b + 1] = key
   }
   for idx in p2_list {
-    let reason = if p2_is_failed[idx] {
-      "INVERSION_FAILED_ENDPOINT"
+    let reasons : Array[String] = if p2_is_failed[idx] {
+      ["INVERSION_FAILED_ENDPOINT"]
     } else {
-      "INVERSION_PASSED_ENDPOINT"
+      ["INVERSION_PASSED_ENDPOINT"]
     }
-    push_ref("P2", idx, false, reason)
+    if obs_budget_exhausted {
+      reasons.push("OBSERVATION_BUDGET_EXHAUSTED")
+    }
+    if step_budget_exhausted {
+      reasons.push("ENGINE_STEP_BUDGET_EXHAUSTED")
+    }
+    push_ref("P2", idx, false, "manual_review_required", reasons, [
+      p2_fid[idx],
+      p2_pid[idx],
+    ])
   }
 
   // P3: independent transitions sorted by width desc, lo asc
@@ -202,14 +283,44 @@ fn ref_compute_retest(
       }
     }
     if best_el >= 0 {
-      push_ref("P3", best_el, !global_blocked, "TRANSITION_GAP_MIDPOINT")
-    } else if best_bl >= 0 {
-      let reason = if forbid[best_bl] {
-        "RETRY_FORBIDDEN_BY_OBSERVATION"
-      } else {
-        "ATTEMPT_LIMIT_REACHED"
+      let reasons : Array[String] = ["TRANSITION_GAP_MIDPOINT"]
+      if obs_budget_exhausted {
+        reasons.push("OBSERVATION_BUDGET_EXHAUSTED")
       }
-      push_ref("P3", best_bl, false, reason)
+      if step_budget_exhausted {
+        reasons.push("ENGINE_STEP_BUDGET_EXHAUSTED")
+      }
+      let auto_ok = !global_blocked
+      let guidance = if auto_ok {
+        "eligible_under_attempt_limit"
+      } else if step_budget_exhausted {
+        "manual_review_or_increase_step_budget"
+      } else {
+        "manual_review_or_increase_observation_budget"
+      }
+      push_ref("P3", best_el, auto_ok, guidance, reasons, [])
+    } else if best_bl >= 0 {
+      let reasons : Array[String] = []
+      if forbid[best_bl] {
+        reasons.push("RETRY_FORBIDDEN_BY_OBSERVATION")
+      }
+      if act_cnt[best_bl] >= attempt_limit {
+        reasons.push("ATTEMPT_LIMIT_REACHED")
+      }
+      if obs_budget_exhausted {
+        reasons.push("OBSERVATION_BUDGET_EXHAUSTED")
+      }
+      if step_budget_exhausted {
+        reasons.push("ENGINE_STEP_BUDGET_EXHAUSTED")
+      }
+      let guidance = if forbid[best_bl] {
+        "blocked_by_retry_forbidden"
+      } else if act_cnt[best_bl] >= attempt_limit {
+        "blocked_by_attempt_limit"
+      } else {
+        "manual_review_required"
+      }
+      push_ref("P3", best_bl, false, guidance, reasons, [])
     }
   }
 
@@ -221,7 +332,7 @@ fn assert_retest_matches_ref(
   session : @session.Session,
   witness_limit~ : Int32 = 64,
   suggestion_limit~ : Int32 = 32,
-) -> Unit raise {
+) -> Int32 raise {
   let report = @analysis.analyze_session(
     session,
     witness_limit~,
@@ -230,21 +341,32 @@ fn assert_retest_matches_ref(
   let (ref_items, ref_trunc) = ref_compute_retest(session, suggestion_limit)
   assert_eq(report.suggestions_truncated, ref_trunc)
   assert_eq(report.suggestions.length(), ref_items.length())
+  let obs_total = session.observations().length()
+  let seen_commits : Array[Int32] = []
   for i = 0; i < ref_items.length(); i = i + 1 {
     let got = report.suggestions[i]
     let want = ref_items[i]
+    // Deduplication check: each commit appears at most once
+    for prev in seen_commits {
+      assert_true(prev != got.commit_index)
+    }
+    seen_commits.push(got.commit_index)
+
     assert_eq(got.rank, i + 1)
     assert_eq(got.priority.code(), want.priority)
     assert_eq(got.commit_index, want.commit_index)
+    assert_eq(got.commit_id, session.sequence().at(want.commit_index).unwrap())
     assert_eq(got.engine_auto_testable, want.auto_testable)
-    let mut found_reason = false
-    for rc in got.reason_codes {
-      if rc == want.primary_reason {
-        found_reason = true
-      }
+    assert_eq(got.retest_guidance, want.guidance)
+    assert_eq(got.reason_codes, want.reason_codes)
+    assert_eq(got.related_obs_ids, want.obs_ids)
+    // Every referenced observation ID must be valid and currently active (not retracted)
+    for oid in got.related_obs_ids {
+      assert_true(oid >= 0 && oid < obs_total)
+      assert_eq(session.is_active(oid), true)
     }
-    assert_true(found_reason)
   }
+  report.suggestions.length()
 }
 
 ///|
@@ -265,7 +387,7 @@ test "Phase 3.1 counterexamples: may_retry=false, skipping forbidden midpoint, s
   assert_true(
     r1.suggestions[0].reason_codes.contains("RETRY_FORBIDDEN_BY_OBSERVATION"),
   )
-  assert_retest_matches_ref(s1)
+  let _ = assert_retest_matches_ref(s1)
 
   // Retracting the may_retry=false observation restores v1's eligibility!
   let _ = s1.retract(to1.id).unwrap()
@@ -273,7 +395,7 @@ test "Phase 3.1 counterexamples: may_retry=false, skipping forbidden midpoint, s
   assert_eq(r1_after.distributions[1].retry_forbidden, false)
   assert_eq(r1_after.suggestions[0].commit_id, "v1")
   assert_eq(r1_after.suggestions[0].engine_auto_testable, true)
-  assert_retest_matches_ref(s1)
+  let _ = assert_retest_matches_ref(s1)
 
   // Counterexample 2: v0 Passed, v1 Unobserved, v2 TimedOut(may_retry=false), v3 Unobserved, v4 Failed
   let seq5 = @version.Sequence::from_ids(["v0", "v1", "v2", "v3", "v4"]).unwrap()
@@ -287,7 +409,7 @@ test "Phase 3.1 counterexamples: may_retry=false, skipping forbidden midpoint, s
   assert_true(r2.suggestions[0].commit_id != "v2")
   assert_eq(r2.suggestions[0].commit_id, "v3")
   assert_eq(r2.suggestions[0].engine_auto_testable, true)
-  assert_retest_matches_ref(s2)
+  let _ = assert_retest_matches_ref(s2)
 
   // Counterexample 3A: max_steps=1, attempt_limit=3 -> step budget exhausted, auto=false
   let s3a = @session.Session::start(
@@ -306,7 +428,7 @@ test "Phase 3.1 counterexamples: may_retry=false, skipping forbidden midpoint, s
   assert_true(
     r3a.suggestions[0].reason_codes.contains("ENGINE_STEP_BUDGET_EXHAUSTED"),
   )
-  assert_retest_matches_ref(s3a)
+  let _ = assert_retest_matches_ref(s3a)
 
   // Counterexample 3B: max_observations=2, attempt_limit=3 -> obs budget exhausted, auto=false
   let s3b = @session.Session::start(
@@ -323,7 +445,7 @@ test "Phase 3.1 counterexamples: may_retry=false, skipping forbidden midpoint, s
   assert_true(
     r3b.suggestions[0].reason_codes.contains("OBSERVATION_BUDGET_EXHAUSTED"),
   )
-  assert_retest_matches_ref(s3b)
+  let _ = assert_retest_matches_ref(s3b)
 
   // Retracting does NOT restore consumed observation capacity!
   let s3c = @session.Session::start(
@@ -338,7 +460,7 @@ test "Phase 3.1 counterexamples: may_retry=false, skipping forbidden midpoint, s
   let r3c = @analysis.analyze_session(s3c)
   assert_eq(r3c.observation_budget_exhausted, true)
   assert_eq(r3c.suggestions[0].engine_auto_testable, false)
-  assert_retest_matches_ref(s3c)
+  let _ = assert_retest_matches_ref(s3c)
 
   // Counterexample 4: 51 commits, 73 cross-commit conflict pairs -> P2 must include v30 and v50
   // and remain identical across witness_limit = 1, 2, 8, 64, 128!
@@ -388,7 +510,11 @@ test "Phase 3.1 counterexamples: may_retry=false, skipping forbidden midpoint, s
     )
     assert_eq(r_wl.suggestions, base51.suggestions)
     assert_eq(r_wl.conflicts.primary_witness, base51.conflicts.primary_witness)
-    assert_retest_matches_ref(s51, witness_limit=wl, suggestion_limit=32)
+    let _ = assert_retest_matches_ref(
+      s51,
+      witness_limit=wl,
+      suggestion_limit=32,
+    )
   }
 
   // Smaller suggestion_limit sets suggestions_truncated=true and keeps stable prefix
@@ -403,12 +529,70 @@ test "Phase 3.1 counterexamples: may_retry=false, skipping forbidden midpoint, s
   assert_eq(r_small.suggestions[1].commit_id, "v8")
   assert_eq(r_small.suggestions[2].commit_id, "v6")
   assert_eq(r_small.suggestions[3].commit_id, "v9")
-  assert_retest_matches_ref(s51, witness_limit=64, suggestion_limit=4)
+  let _ = assert_retest_matches_ref(s51, witness_limit=64, suggestion_limit=4)
+}
+
+///|
+test "retest and witnesses distinguish observation IDs from event indices after retractions" {
+  // Retracted events occupy event-log positions without consuming observation IDs,
+  // so subsequent observations have event_index > obs.id.
+  let seq = @version.Sequence::from_ids(["v0", "v1", "v2", "v3", "v4"]).unwrap()
+  let s = @session.Session::start(seq, attempt_limit=3).unwrap()
+  // event 0 -> obs 0 (v1 Passed, retracted at event 1)
+  let o0 = s.observe(1, @engine.Passed).unwrap()
+  let _ = s.retract(o0.id).unwrap() // event 1
+  // event 2 -> obs 1 (v2 Failed, retracted at event 3)
+  let o1 = s.observe(2, @engine.Failed).unwrap()
+  let _ = s.retract(o1.id).unwrap() // event 3
+  // event 4 -> obs 2 (v1 Failed, active)
+  let o2 = s.observe(1, @engine.Failed).unwrap()
+  // event 5 -> obs 3 (v1 Passed, active -> P1 on v1 with obs IDs [2, 3], events [4, 5])
+  let o3 = s.observe(1, @engine.Passed).unwrap()
+  // event 6 -> obs 4 (v3 Passed, active -> P2 inversion with v1 Failed obs 2, events [4, 6])
+  let o4 = s.observe(3, @engine.Passed).unwrap()
+
+  assert_eq(o2.id, 2)
+  assert_eq(o3.id, 3)
+  assert_eq(o4.id, 4)
+  assert_eq(s.events().length(), 7)
+
+  let rep = @analysis.analyze_session(s)
+  // Primary witness must be same-commit (v1): obs IDs 2 & 3, event indices 4 & 5
+  match rep.conflicts.primary_witness {
+    Some(w) => {
+      assert_eq(w.failed.obs_id, 2)
+      assert_eq(w.passed.obs_id, 3)
+      assert_eq(w.failed.event_pos, 4)
+      assert_eq(w.passed.event_pos, 5)
+      assert_true(w.failed.obs_id != w.failed.event_pos)
+      assert_true(w.passed.obs_id != w.passed.event_pos)
+    }
+    None => fail("expected primary witness")
+  }
+  // Cross-commit witness must reference obs IDs 2 & 4, event indices 4 & 6
+  assert_eq(rep.conflicts.cross_commit_witnesses.length(), 1)
+  let cw = rep.conflicts.cross_commit_witnesses[0]
+  assert_eq(cw.failed.obs_id, 2)
+  assert_eq(cw.passed.obs_id, 4)
+  assert_eq(cw.failed.event_pos, 4)
+  assert_eq(cw.passed.event_pos, 6)
+
+  // Suggestions must reference active obs IDs (never retracted 0 or 1, never event indices 5 or 6)
+  assert_eq(rep.suggestions.length(), 2)
+  // v1 (P1 merged with P2): obs IDs [2, 3, 4]
+  assert_eq(rep.suggestions[0].commit_id, "v1")
+  assert_eq(rep.suggestions[0].related_obs_ids, [2, 3, 4])
+  // v3 (P2): obs IDs [2, 4]
+  assert_eq(rep.suggestions[1].commit_id, "v3")
+  assert_eq(rep.suggestions[1].related_obs_ids, [2, 4])
+
+  let _ = assert_retest_matches_ref(s)
 }
 
 ///|
 test "independent retest reference model matches all 3905 exhaustive states" {
   let mut checked : Int32 = 0
+  let mut compared_suggestions : Int32 = 0
   for n = 1; n <= 5; n = n + 1 {
     let ids : Array[String] = []
     for i = 0; i < n; i = i + 1 {
@@ -442,73 +626,370 @@ test "independent retest reference model matches all 3905 exhaustive states" {
           }
         }
       }
-      assert_retest_matches_ref(s)
+      compared_suggestions = compared_suggestions + assert_retest_matches_ref(s)
       checked = checked + 1
     }
   }
   assert_eq(checked, 3905)
-  println("retest_exhaustive_3905: checked=\{checked} mismatches=0")
+  assert_true(compared_suggestions > 0)
+  println(
+    "retest_exhaustive_3905: checked=\{checked} compared_suggestions=\{compared_suggestions} mismatches=0",
+  )
 }
 
 ///|
-test "120 deterministic retry, may_retry, retraction, witness_limit, suggestion_limit, and budget combinations" {
-  let mut checked : Int32 = 0
-  for seed = 0; seed < 120; seed = seed + 1 {
-    let n = 4 + seed % 6 // 4..9 commits
+/// High-bit deterministic PRNG draw (avoids low-bit LCG parity lock-in).
+fn next_u15(state : Ref[Int32]) -> Int32 {
+  state.val = (state.val * 1103515245 + 12345) & 0x7fffffff
+  (state.val >> 16) & 0x7fff
+}
+
+///|
+fn pick_inconclusive_probe(draw : Int32) -> @engine.Probe {
+  match draw % 4 {
+    0 => @engine.BuildFailed
+    1 => @engine.TimedOut
+    2 => @engine.Skipped
+    _ => @engine.Undetermined
+  }
+}
+
+///|
+test "140 deterministic stratified retry, may_retry, retraction, witness_limit, suggestion_limit, and budget combinations" {
+  let mut total_cases : Int32 = 0
+  let mut nonempty_cases : Int32 = 0
+  let mut empty_cases : Int32 = 0
+  let mut compared_suggestions : Int32 = 0
+  let mut p1_cases : Int32 = 0
+  let mut p2_cases : Int32 = 0
+  let mut p3_cases : Int32 = 0
+  let mut retry_forbidden_cases : Int32 = 0
+  let mut attempt_limit_cases : Int32 = 0
+  let mut budget_exhausted_cases : Int32 = 0
+  let mut retraction_cases : Int32 = 0
+  let mut multi_priority_cases : Int32 = 0
+  let mut truncated_cases : Int32 = 0
+
+  for case_id = 0; case_id < 140; case_id = case_id + 1 {
+    let rng : Ref[Int32] = {
+      val: ((case_id + 1) * 1103515245 + 12345) & 0x7fffffff,
+    }
+    let stratum = if case_id < 20 {
+      0 // P1 same-commit direct conflicts
+    } else if case_id < 40 {
+      1 // P2 cross-commit inversions
+    } else if case_id < 60 {
+      2 // P3 testable transition gap midpoints
+    } else if case_id < 75 {
+      3 // may_retry=false blocked & skip-forbidden midpoint
+    } else if case_id < 90 {
+      4 // attempt_limit reached
+    } else if case_id < 105 {
+      5 // observation budget & step budget exhausted
+    } else if case_id < 120 {
+      6 // multi-priority coexistence + retractions + truncation
+    } else {
+      7 // empty-suggestion / no-conflict controls
+    }
+
+    let n = match stratum {
+      3 | 4 => 3 + case_id % 4 // 3..6
+      5 => 4 + case_id % 4 // 4..7
+      6 => 7 + case_id % 5 // 7..11
+      7 => 4 + case_id % 5 // 4..8
+      _ => 6 + case_id % 6 // 6..11
+    }
     let ids : Array[String] = []
     for i = 0; i < n; i = i + 1 {
       ids.push("c\{i}")
     }
     let seq = @version.Sequence::from_ids(ids).unwrap()
-    let attempt_limit = 1 + seed % 3 // 1..3
-    let max_obs = if seed % 10 == 0 { 4 } else { 100 }
-    let max_steps = if seed % 15 == 0 { 1 } else { 100000 }
+
+    let attempt_limit = match stratum {
+      4 => 1 + case_id % 2 // 1 or 2
+      3 => 3
+      _ => 1 + next_u15(rng) % 3
+    }
+    let max_obs = if stratum == 5 && case_id % 2 == 0 {
+      // Exact tight observation budget
+      if case_id % 4 == 0 {
+        3
+      } else {
+        4
+      }
+    } else {
+      100
+    }
+    let max_steps = if stratum == 5 && case_id % 2 == 1 { 1 } else { 100000 }
     let s = @session.Session::start(
       seq,
       limits=@engine.Limits::new(max_obs, max_steps),
       attempt_limit~,
     ).unwrap()
 
-    let mut st = seed * 1664525 + 1013904223
-    let ops = 4 + seed % 9
-    for _op = 0; _op < ops; _op = _op + 1 {
-      st = (st * 1664525 + 1013904223) & 0x7fffffff
-      let idx = st % n
-      st = (st * 1664525 + 1013904223) & 0x7fffffff
-      let action = st % 8
-      if action == 7 && s.observations().length() > 0 {
-        let target = st % s.observations().length()
-        if s.is_active(target) {
-          let _ = s.retract(target)
+    match stratum {
+      0 => {
+        // Stratum 0: P1 same-commit direct conflicts (with optional retraction & extra noise)
+        let target = 1 + next_u15(rng) % (n - 2)
+        if case_id % 3 == 0 {
+          let tmp = s.observe(0, @engine.Skipped, may_retry=true).unwrap()
+          let _ = s.retract(tmp.id).unwrap()
         }
-      } else if s.observations().length() < max_obs {
-        let may_retry = st / 8 % 2 == 0
-        let probe = match action {
-          0 => @engine.Passed
-          1 => @engine.Failed
-          2 => @engine.BuildFailed
-          3 => @engine.TimedOut
-          4 => @engine.Skipped
-          _ => @engine.Undetermined
+        let _ = s.observe(0, @engine.Passed).unwrap()
+        let _ = s.observe(target, @engine.Passed).unwrap()
+        let _ = s.observe(target, @engine.Failed).unwrap()
+        if case_id % 2 == 0 && target + 1 < n - 1 {
+          let _ = s.observe(target + 1, @engine.Failed).unwrap()
+          let _ = s.observe(target + 1, @engine.Passed).unwrap()
         }
-        let _ = s.observe(idx, probe, may_retry~)
+        let _ = s.observe(n - 1, @engine.Failed).unwrap()
       }
+      1 => {
+        // Stratum 1: P2 cross-commit inversions (multiple pairs, distinct distances)
+        if case_id % 4 == 0 {
+          let tmp = s.observe(1, @engine.TimedOut, may_retry=false).unwrap()
+          let _ = s.retract(tmp.id).unwrap()
+        }
+        let f1 = next_u15(rng) % 2 // 0 or 1
+        let p1 = f1 + 1 + next_u15(rng) % 2
+        let _ = s.observe(f1, @engine.Failed).unwrap()
+        let _ = s.observe(p1, @engine.Passed).unwrap()
+        if n >= 6 {
+          let _ = s.observe(n - 2, @engine.Failed).unwrap()
+          let _ = s.observe(n - 1, @engine.Passed).unwrap()
+        }
+      }
+      2 => {
+        // Stratum 2: P3 testable transition gap midpoints
+        let _ = s.observe(0, @engine.Passed).unwrap()
+        let mid_probe = pick_inconclusive_probe(next_u15(rng))
+        if attempt_limit >= 2 {
+          let _ = s.observe(n / 2, mid_probe, may_retry=true).unwrap()
+        }
+        let _ = s.observe(n - 1, @engine.Failed).unwrap()
+        if case_id % 3 == 0 {
+          let tmp = s.observe(1, @engine.BuildFailed, may_retry=false).unwrap()
+          let _ = s.retract(tmp.id).unwrap()
+        }
+      }
+      3 => {
+        // Stratum 3: may_retry=false blocked (all candidates blocked or center blocked)
+        let _ = s.observe(0, @engine.Passed).unwrap()
+        let _ = s.observe(n - 1, @engine.Failed).unwrap()
+        if case_id % 2 == 0 {
+          // Block every interior candidate with may_retry=false
+          for k = 1; k < n - 1; k = k + 1 {
+            let p = pick_inconclusive_probe(next_u15(rng) + k)
+            let _ = s.observe(k, p, may_retry=false).unwrap()
+          }
+        } else {
+          // Block only center so P3 skips it and picks an eligible neighbor (if n >= 4)
+          let center = n / 2
+          let _ = s.observe(center, @engine.TimedOut, may_retry=false).unwrap()
+        }
+      }
+      4 => {
+        // Stratum 4: attempt_limit exhausted on all interior gap candidates
+        let _ = s.observe(0, @engine.Passed).unwrap()
+        let _ = s.observe(n - 1, @engine.Failed).unwrap()
+        for k = 1; k < n - 1; k = k + 1 {
+          for a = 0; a < attempt_limit; a = a + 1 {
+            let p = pick_inconclusive_probe(next_u15(rng) + a)
+            let _ = s.observe(k, p, may_retry=true).unwrap()
+          }
+        }
+      }
+      5 => {
+        // Stratum 5: global observation budget or step budget exhausted
+        let _ = s.observe(0, @engine.Passed).unwrap()
+        let _ = s.observe(n - 1, @engine.Failed).unwrap()
+        if case_id % 2 == 0 {
+          // Exhaust observation budget; half include a retraction to prove capacity is not restored
+          let extra = s.observe(1, @engine.Skipped, may_retry=true).unwrap()
+          if case_id % 4 == 0 {
+            let _ = s.retract(extra.id).unwrap()
+          } else {
+            let _ = s
+              .observe(n - 2, @engine.BuildFailed, may_retry=true)
+              .unwrap()
+          }
+        }
+      }
+      6 => {
+        // Stratum 6: Multi-priority coexistence (P1 + P2 + P3) + retractions + truncation
+        // Early retraction shifts event indices away from observation IDs
+        let r0 = s.observe(0, @engine.Passed).unwrap()
+        let _ = s.retract(r0.id).unwrap()
+        // P1 at index 1
+        let _ = s.observe(1, @engine.Failed).unwrap()
+        let _ = s.observe(1, @engine.Passed).unwrap()
+        // P2 inversion: Failed at 2, Passed at 3
+        let _ = s.observe(2, @engine.Failed).unwrap()
+        let _ = s.observe(3, @engine.Passed).unwrap()
+        // P3 gap between 3 (Passed) and n-1 (Failed) with width >= 3
+        let _ = s.observe(n - 1, @engine.Failed).unwrap()
+        // Optional second retraction on an inconclusive probe
+        let r1 = s.observe(n - 2, @engine.TimedOut, may_retry=false).unwrap()
+        if case_id % 2 == 0 {
+          let _ = s.retract(r1.id).unwrap()
+        }
+      }
+      _ =>
+        // Stratum 7: Empty-suggestion / no-conflict controls
+        match case_id % 5 {
+          0 => () // completely unobserved
+          1 => {
+            // All Passed
+            let _ = s.observe(0, @engine.Passed).unwrap()
+            let _ = s.observe(n - 1, @engine.Passed).unwrap()
+          }
+          2 => {
+            // All Failed
+            let _ = s.observe(0, @engine.Failed).unwrap()
+            let _ = s.observe(n - 1, @engine.Failed).unwrap()
+          }
+          3 => {
+            // Clean monotonic located boundary (adjacent Passed -> Failed, width 0)
+            let b = 1 + case_id % (n - 1)
+            let _ = s.observe(b - 1, @engine.Passed).unwrap()
+            let _ = s.observe(b, @engine.Failed).unwrap()
+          }
+          _ => {
+            // Conflict retracted -> becomes clean monotonic located session
+            let _ = s.observe(1, @engine.Passed).unwrap()
+            let bad = s.observe(1, @engine.Failed).unwrap()
+            let _ = s.retract(bad.id).unwrap()
+            let _ = s.observe(2, @engine.Failed).unwrap()
+          }
+        }
     }
 
-    let wl = match seed % 4 {
+    let wl = match case_id % 4 {
       0 => 1
       1 => 2
       2 => 8
       _ => 64
     }
-    let sl = match seed % 3 {
-      0 => 2
-      1 => 5
-      _ => 32
+    let sl = if stratum == 6 {
+      // Force truncation on most Stratum 6 cases, plus a few full-list checks
+      if case_id % 5 == 0 {
+        32
+      } else {
+        2 + case_id % 2
+      }
+    } else if stratum == 1 && case_id % 3 == 0 {
+      2
+    } else {
+      32
     }
-    assert_retest_matches_ref(s, witness_limit=wl, suggestion_limit=sl)
-    checked = checked + 1
+
+    let count_cmp = assert_retest_matches_ref(
+      s,
+      witness_limit=wl,
+      suggestion_limit=sl,
+    )
+    compared_suggestions = compared_suggestions + count_cmp
+
+    // Verify witness_limit independence (wl=1 vs wl=64 must produce identical suggestions)
+    let rep_wl1 = @analysis.analyze_session(
+      s,
+      witness_limit=1,
+      suggestion_limit=sl,
+    )
+    let rep_wl64 = @analysis.analyze_session(
+      s,
+      witness_limit=64,
+      suggestion_limit=sl,
+    )
+    assert_eq(rep_wl1.suggestions, rep_wl64.suggestions)
+    assert_eq(rep_wl1.suggestions_truncated, rep_wl64.suggestions_truncated)
+
+    // Dynamically tally actual observed coverage from the real report
+    total_cases = total_cases + 1
+    if rep_wl64.suggestions.length() > 0 {
+      nonempty_cases = nonempty_cases + 1
+    } else {
+      empty_cases = empty_cases + 1
+    }
+    let mut has_p1 = false
+    let mut has_p2 = false
+    let mut has_p3 = false
+    let mut has_forbid = false
+    let mut has_att = false
+    let mut has_budget = rep_wl64.observation_budget_exhausted ||
+      rep_wl64.step_budget_exhausted
+    for sug in rep_wl64.suggestions {
+      match sug.priority {
+        @analysis.P1SameCommitConflict => has_p1 = true
+        @analysis.P2InversionBoundary => has_p2 = true
+        @analysis.P3TransitionGap => has_p3 = true
+      }
+      for rc in sug.reason_codes {
+        if rc == "RETRY_FORBIDDEN_BY_OBSERVATION" {
+          has_forbid = true
+        }
+        if rc == "ATTEMPT_LIMIT_REACHED" {
+          has_att = true
+        }
+        if rc == "OBSERVATION_BUDGET_EXHAUSTED" ||
+          rc == "ENGINE_STEP_BUDGET_EXHAUSTED" {
+          has_budget = true
+        }
+      }
+    }
+    if !has_forbid {
+      for d in rep_wl64.distributions {
+        if d.retry_forbidden {
+          has_forbid = true
+        }
+      }
+    }
+    if has_p1 {
+      p1_cases = p1_cases + 1
+    }
+    if has_p2 {
+      p2_cases = p2_cases + 1
+    }
+    if has_p3 {
+      p3_cases = p3_cases + 1
+    }
+    let prio_kinds = (if has_p1 { 1 } else { 0 }) +
+      (if has_p2 { 1 } else { 0 }) +
+      (if has_p3 { 1 } else { 0 })
+    if prio_kinds >= 2 {
+      multi_priority_cases = multi_priority_cases + 1
+    }
+    if has_forbid {
+      retry_forbidden_cases = retry_forbidden_cases + 1
+    }
+    if has_att {
+      attempt_limit_cases = attempt_limit_cases + 1
+    }
+    if has_budget {
+      budget_exhausted_cases = budget_exhausted_cases + 1
+    }
+    if rep_wl64.retracted_observations > 0 {
+      retraction_cases = retraction_cases + 1
+    }
+    if rep_wl64.suggestions_truncated {
+      truncated_cases = truncated_cases + 1
+    }
   }
-  assert_eq(checked, 120)
-  println("retest_extended_120: checked=\{checked} mismatches=0")
+
+  // Anti-degeneration coverage guards (all measured dynamically from real reports)
+  assert_eq(total_cases, 140)
+  assert_true(nonempty_cases >= 100)
+  assert_true(empty_cases >= 10)
+  assert_true(p1_cases >= 20)
+  assert_true(p2_cases >= 20)
+  assert_true(p3_cases >= 20)
+  assert_true(retry_forbidden_cases >= 10)
+  assert_true(attempt_limit_cases >= 10)
+  assert_true(budget_exhausted_cases >= 10)
+  assert_true(retraction_cases >= 10)
+  assert_true(multi_priority_cases >= 10)
+  assert_true(truncated_cases >= 10)
+  println(
+    "retest_stratified_140: total=\{total_cases} nonempty=\{nonempty_cases} empty=\{empty_cases} compared_suggestions=\{compared_suggestions} p1=\{p1_cases} p2=\{p2_cases} p3=\{p3_cases} retry_forbidden=\{retry_forbidden_cases} attempt_limit=\{attempt_limit_cases} budget=\{budget_exhausted_cases} retractions=\{retraction_cases} multi_prio=\{multi_priority_cases} truncated=\{truncated_cases} mismatches=0",
+  )
 }
