@@ -315,13 +315,16 @@ async function main() {
     assertEqual(Buffer.compare(fs.readFileSync(cliAnaMdFile), brBAnaMd.bytes), 0, "Interop C analysis Markdown exact bytes");
 
     // CRLF vs LF separation: different raw_session_sha256, identical canonical seal_sha256
-    const caseACrlfBytes = Buffer.from(caseABytes.toString("utf8").replace(/\n/g, "\r\n"), "utf8");
+    const caseALfText = caseABytes.toString("utf8").replace(/\r\n/g, "\n");
+    const caseALfBytes = Buffer.from(caseALfText, "utf8");
+    const caseACrlfBytes = Buffer.from(caseALfText.replace(/\n/g, "\r\n"), "utf8");
     const caseACrlfPath = path.join(tmpDir, "case_a_crlf.session");
     fs.writeFileSync(caseACrlfPath, caseACrlfBytes);
     const brCrlfSeal = await browserCallRaw(browser, "seal", caseACrlfBytes);
+    assertEqual(brCrlfSeal.ok, true, "CRLF seal ok");
     const crlfManifest = JSON.parse(brCrlfSeal.bytes.toString("utf8"));
     assertEqual(crlfManifest.digests.seal_sha256, "83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090", "CRLF canonical seal_sha256 preserved");
-    if (crlfManifest.metadata.raw_session_sha256 === sha256(caseABytes)) {
+    if (crlfManifest.metadata.raw_session_sha256 === sha256(caseALfBytes)) {
       throw new Error("Expected CRLF raw_session_sha256 to differ from LF raw_session_sha256");
     }
     assertEqual(crlfManifest.metadata.raw_session_sha256, sha256(caseACrlfBytes), "CRLF raw_session_sha256 matches CRLF bytes");

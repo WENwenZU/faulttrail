@@ -1,0 +1,3 @@
+web/fixtures/*.session text eol=lf
+web/fixtures/*.seal.json text eol=lf
+web/fixtures/*.json text eol=lf
