@@ -1161,8 +1161,88 @@ async function runPhase4A1StateRegression(distDir) {
 
       File.prototype.arrayBuffer = origArrayBuffer;
       HTMLAnchorElement.prototype.click = origAnchorClick;
+
+      // === Phase 4B: Re-initialize Wasm during pending fixture/local reads clears Loading... ===
+      const reinitCases = {};
+      // R1: Fixture session fetch pending -> click Re-initialize -> no Loading..., late response ignored
+      {
+        const h = fetchHook("case_a_located.session");
+        document.getElementById("fixture-select").value = "case_a_located";
+        document.getElementById("btn-load-fixture").click();
+        await waitUntil(() => h.intercepted, "R1: session fetch intercepted");
+        assert(document.getElementById("session-file-status").textContent.includes("Loading"), "R1: loading visible");
+        document.getElementById("btn-reinit").click();
+        await waitUntil(() => window.__FAULTTRAIL_BRIDGE__.getStatus().initialized === true && document.getElementById("engine-badge").textContent === "WASM READY", "R1: reinit ready");
+        h.release();
+        await h.done;
+        await new Promise((r) => setTimeout(r, 30));
+        restoreFetch();
+        const st = window.__FAULTTRAIL_UI_STATE__();
+        assert(!st.fixturePending && !st.sessionPending && !st.manifestPending, "R1: no pending");
+        assert(document.getElementById("session-file-status").textContent === "No session loaded", "R1: session status cleared");
+        assert(document.getElementById("manifest-file-status").textContent === "No seal manifest loaded", "R1: manifest status cleared");
+        assert(document.getElementById("dl-session").disabled === true && document.getElementById("dl-verify-json").disabled === true, "R1: downloads disabled");
+        reinitCases.R1_reinit_during_fixture_session_fetch = "PASS";
+      }
+      // R2: Fixture seal fetch pending -> click Re-initialize -> no Loading..., late response ignored
+      {
+        const h = fetchHook("case_a_located.seal.json");
+        document.getElementById("fixture-select").value = "case_a_located";
+        document.getElementById("btn-load-fixture").click();
+        await waitUntil(() => h.intercepted, "R2: seal fetch intercepted");
+        assert(document.getElementById("manifest-file-status").textContent.includes("Loading"), "R2: loading visible");
+        document.getElementById("btn-reinit").click();
+        await waitUntil(() => window.__FAULTTRAIL_BRIDGE__.getStatus().initialized === true && document.getElementById("engine-badge").textContent === "WASM READY", "R2: reinit ready");
+        h.release();
+        await h.done;
+        await new Promise((r) => setTimeout(r, 30));
+        restoreFetch();
+        const st = window.__FAULTTRAIL_UI_STATE__();
+        assert(!st.fixturePending && !st.sessionPending && !st.manifestPending, "R2: no pending");
+        assert(document.getElementById("session-file-status").textContent === "No session loaded", "R2: session status cleared");
+        assert(document.getElementById("manifest-file-status").textContent === "No seal manifest loaded", "R2: manifest status cleared");
+        reinitCases.R2_reinit_during_fixture_seal_fetch = "PASS";
+      }
+      // R3: Both local session & local manifest pending -> click Re-initialize -> late reads ignored -> normal fixture works
+      {
+        File.prototype.arrayBuffer = function () {
+          if (deferredMap.has(this.name)) {
+            const entry = deferredMap.get(this.name);
+            const self = this;
+            return new Promise((resolve, reject) => {
+              entry.trigger = () => origArrayBuffer.call(self).then(resolve, reject);
+              if (entry.readyToResolve) entry.trigger();
+            });
+          }
+          return origArrayBuffer.call(this);
+        };
+        const relS = deferFile("r3_both.session");
+        const relM = deferFile("r3_both.json");
+        pickFile("file-session", "r3_both.session", caseBSess);
+        pickFile("file-manifest", "r3_both.json", caseBSeal);
+        assert(document.getElementById("session-file-status").textContent.includes("Loading"), "R3: session loading");
+        assert(document.getElementById("manifest-file-status").textContent.includes("Loading"), "R3: manifest loading");
+        document.getElementById("btn-reinit").click();
+        await waitUntil(() => window.__FAULTTRAIL_BRIDGE__.getStatus().initialized === true && document.getElementById("engine-badge").textContent === "WASM READY", "R3: reinit ready");
+        relS();
+        relM();
+        await new Promise((r) => setTimeout(r, 30));
+        deferredMap.clear();
+        File.prototype.arrayBuffer = origArrayBuffer;
+        const st = window.__FAULTTRAIL_UI_STATE__();
+        assert(!st.sessionPending && !st.manifestPending && st.sessionName === null && st.manifestName === null, "R3: late local reads ignored");
+        assert(document.getElementById("session-file-status").textContent === "No session loaded" && document.getElementById("manifest-file-status").textContent === "No seal manifest loaded", "R3: both statuses reset");
+        // Subsequent normal fixture load works cleanly
+        await loadFixture("case_a_located");
+        document.getElementById("btn-verify").click();
+        const envR3 = JSON.parse(document.getElementById("raw-output").textContent);
+        assert(envR3.exit_code === 0 && envR3.result.status === "VERIFIED", "R3: recovery after reinit works");
+        reinitCases.R3_reinit_during_both_local_and_recovery = "PASS";
+      }
+
       out.L_controlled_delay_concurrency = { runs: concurrentRuns, failures: concurrentFailures };
       out.phase4A2_M1_M5_N1_N7 = p4a2;
+      out.phase4B_reinit_loading_fix = reinitCases;
       return out;
     })()`);
 

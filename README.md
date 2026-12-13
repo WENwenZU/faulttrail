@@ -328,9 +328,23 @@ node scripts/serve_web.mjs --port 4173 --base-path /faulttrail/
 # 3. 真实浏览器 Wasm 与 Node.js CLI 逐项一致性及双向封存互操作验证
 node scripts/wasm_cli_parity.mjs
 
-# 4. 真实浏览器回归（根路径/子路径加载、Wasm 负向验证、30 项非法/边界输入、100 轮连续压测）
+# 4. 真实浏览器回归（根路径/子路径加载、Wasm 负向验证、30 项非法/边界输入、100 轮连续压测、异步竞态与重新初始化 Loading 重置）
 node scripts/browser_regression.mjs
+
+# 5. Phase 4B 可视化工作台端到端回归（23 项真实 Chrome 交互与 4 桌面视口检查；加 --capture-screenshots 可重拍正式截图）
+node scripts/workbench_regression.mjs
 ```
+
+### 可视化调查工作台（Phase 4B）
+
+静态页面 `web/index.html`（搭配 `web/render_workbench.js`、`web/app.js`、`web/styles.css` 与 `web/bridge.js`）提供面向开发者的纯本地回归调查工作台：
+
+- **提交调查时间轴**：按真实提交顺序展示 `GOOD_ONLY`、`BAD_ONLY`、`MIXED`、`INCONCLUSIVE_ONLY`、`UNOBSERVED` 及已撤回历史观察，支持横向滚动与按提交 ID 跳转。
+- **最小冲突证据联动**：展示 `primary_witness`、同提交冲突与跨提交逆序冲突；点击任意冲突自动高亮对应提交与两条原始观察记录（区分 `obs_id`、`event_pos` 与 `commit_index`），并在截断时显式提示。
+- **非单调回归分析**：在时间轴下方与独立面板展示状态切换区间（`GOOD_TO_BAD` / `BAD_TO_GOOD`）及证据缺口，不强行压缩为唯一故障提交。
+- **复测建议面板**：直接呈现 Wasm 计算的 P1/P2/P3 优先级、原始原因码与中文解释、自动可测边界及 `may_retry` / 观察预算 / 步数预算限制。
+- **封存前后对照视图**：左右对比封存基线与当前重放结论（如 `v2 → v1`），展示结构化诊断码与三层可信边界。
+- 正式运行截图位于 `docs/screenshots/`（`investigation-conflict.png`、`retest-analysis.png`、`seal-comparison.png`）。
 
 ### 浏览器桥接协议与可信边界
 

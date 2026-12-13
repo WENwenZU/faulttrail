@@ -1,0 +1,525 @@
+#!/usr/bin/env node
+// End-to-end real Chrome regression suite for FaultTrail Phase 4B Workbench.
+//
+// Covers all 23 Phase 4B acceptance items (01..23), monitors uncaught
+// exceptions / console errors / failed network resources, cross-checks live
+// dynamic non-fixture sessions against the real Node.js CLI, and optionally
+// captures the 3 official 1440x900 documentation screenshots.
+//
+// Usage:
+//   node scripts/workbench_regression.mjs [--capture-screenshots]
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync, execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { createStaticServer } from "./serve_web.mjs";
+import { launchBrowser } from "./cdp_helper.mjs";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const repoRoot = path.resolve(__dirname, "..");
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(`Workbench assertion failed: ${msg}`);
+}
+
+function runCli(cliJs, args) {
+  const res = spawnSync(process.execPath, [cliJs, ...args], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  return { exitCode: res.status ?? -1, stdout: res.stdout || "", stderr: res.stderr || "" };
+}
+
+function buildDynamicSessions(cliJs, tmpDir) {
+  const mkSeq = (name, ids) => {
+    const p = path.join(tmpDir, name);
+    fs.writeFileSync(p, ids.join("\n") + "\n", "utf8");
+    return p;
+  };
+  const mustOk = (args, label) => {
+    const r = runCli(cliJs, args);
+    assert(r.exitCode === 0, `CLI ${label} failed (${r.exitCode}): ${r.stderr || r.stdout}`);
+  };
+
+  // 1. Gap session: v0 Passed, v1..v2 unobserved, v3 Failed, v4 Passed, v5 Failed -> [1,3] gap
+  const gapSeq = mkSeq("gap.seq", ["v0", "v1", "v2", "v3", "v4", "v5"]);
+  const gapPath = path.join(tmpDir, "gap.session");
+  mustOk(["start", "--sequence", gapSeq, "--session", gapPath], "gap start");
+  mustOk(["record", "--session", gapPath, "--commit", "v0", "--probe", "passed"], "gap r0");
+  mustOk(["record", "--session", gapPath, "--commit", "v3", "--probe", "failed"], "gap r1");
+  mustOk(["record", "--session", gapPath, "--commit", "v4", "--probe", "passed"], "gap r2");
+  mustOk(["record", "--session", gapPath, "--commit", "v5", "--probe", "failed"], "gap r3");
+
+  // 2. Retracted + active session: v0 P, v1 F (retracted), v1 P (active), v2 F
+  const retSeq = mkSeq("ret.seq", ["v0", "v1", "v2"]);
+  const retPath = path.join(tmpDir, "ret.session");
+  mustOk(["start", "--sequence", retSeq, "--session", retPath, "--attempt-limit", "3"], "ret start");
+  mustOk(["record", "--session", retPath, "--commit", "v0", "--probe", "passed"], "ret r0");
+  mustOk(["record", "--session", retPath, "--commit", "v1", "--probe", "failed"], "ret r1");
+  mustOk(["retract", "--session", retPath, "--observation", "1"], "ret retract");
+  mustOk(["record", "--session", retPath, "--commit", "v1", "--probe", "passed"], "ret r2");
+  mustOk(["record", "--session", retPath, "--commit", "v2", "--probe", "failed"], "ret r3");
+
+  // 3. Truncation session: 51 commits, 73 conflict pairs -> witnesses_truncated=true
+  const ids51 = [];
+  for (let i = 0; i <= 50; i++) ids51.push(`v${i}`);
+  const trSeq = mkSeq("tr51.seq", ids51);
+  const trPath = path.join(tmpDir, "tr51.session");
+  mustOk(["start", "--sequence", trSeq, "--session", trPath], "tr51 start");
+  for (let i = 0; i <= 7; i++) mustOk(["record", "--session", trPath, "--commit", `v${i}`, "--probe", "failed"], `tr f${i}`);
+  for (let i = 8; i <= 15; i++) mustOk(["record", "--session", trPath, "--commit", `v${i}`, "--probe", "passed"], `tr p${i}`);
+  mustOk(["record", "--session", trPath, "--commit", "v30", "--probe", "failed"], "tr f30");
+  mustOk(["record", "--session", trPath, "--commit", "v50", "--probe", "passed"], "tr p50");
+
+  // 4. Evidence changed WITHOUT outcome change (Case A + extra v0 Passed)
+  const sameOutSeq = mkSeq("same_out.seq", ["v0", "v1", "v2"]);
+  const sameOutPath = path.join(tmpDir, "same_out.session");
+  mustOk(["start", "--sequence", sameOutSeq, "--session", sameOutPath], "same_out start");
+  mustOk(["record", "--session", sameOutPath, "--commit", "v0", "--probe", "passed"], "so r0");
+  mustOk(["record", "--session", sameOutPath, "--commit", "v2", "--probe", "failed"], "so r1");
+  mustOk(["record", "--session", sameOutPath, "--commit", "v1", "--probe", "passed"], "so r2");
+  mustOk(["record", "--session", sameOutPath, "--commit", "v0", "--probe", "passed"], "so r3");
+
+  // 5. Special ASCII characters + long commit ID
+  const longId = "commit_" + "0123456789abcdef".repeat(4);
+  const spSeq = mkSeq("special.seq", ["v|1", "<b>x</b>", "`q`", "a\\b", longId]);
+  const spPath = path.join(tmpDir, "special.session");
+  mustOk(["start", "--sequence", spSeq, "--session", spPath], "sp start");
+  mustOk(["record", "--session", spPath, "--commit", "v|1", "--probe", "passed"], "sp r0");
+  mustOk(["record", "--session", spPath, "--commit", "<b>x</b>", "--probe", "failed"], "sp r1");
+  mustOk(["record", "--session", spPath, "--commit", "<b>x</b>", "--probe", "passed"], "sp r2");
+  mustOk(["record", "--session", spPath, "--commit", longId, "--probe", "failed"], "sp r3");
+
+  return {
+    gap: fs.readFileSync(gapPath),
+    retracted: fs.readFileSync(retPath),
+    truncated51: fs.readFileSync(trPath),
+    sameOutcomeChanged: fs.readFileSync(sameOutPath),
+    specialChars: fs.readFileSync(spPath),
+    specialPath: spPath,
+    longId,
+  };
+}
+
+async function main() {
+  const captureScreenshots = process.argv.includes("--capture-screenshots");
+  const distDir = path.join(repoRoot, "web", "dist");
+  if (!fs.existsSync(path.join(distDir, "faulttrail.wasm"))) {
+    throw new Error("web/dist/faulttrail.wasm not found. Run 'node scripts/build_web.mjs' first.");
+  }
+  const cliJs = path.join(repoRoot, "_build", "js", "debug", "build", "cmd", "faulttrail", "faulttrail.js");
+  if (!fs.existsSync(cliJs)) {
+    execFileSync("moon", ["build", "--target", "js"], { cwd: repoRoot, stdio: "inherit" });
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ft-wb-"));
+  const dyn = buildDynamicSessions(cliJs, tmpDir);
+
+  // CLI ground-truth for item 23 (dynamic non-fixture special-chars session)
+  const cliSpecialAna = JSON.parse(runCli(cliJs, ["analyze", "--session", dyn.specialPath, "--json"]).stdout);
+  const cliSpecialNext = JSON.parse(runCli(cliJs, ["next", "--session", dyn.specialPath, "--json"]).stdout);
+
+  const checks = {};
+  let passed = 0;
+  const mark = (key, detail = "PASS") => {
+    checks[key] = detail;
+    passed += 1;
+  };
+
+  // === Main root-path workbench session ===
+  const server = await createStaticServer({ rootDir: distDir, basePath: "/", port: 0 });
+  const browser = await launchBrowser();
+  const exceptions = [];
+  const consoleErrors = [];
+  const failedResources = [];
+
+  browser.on("Runtime.exceptionThrown", (p) => {
+    exceptions.push(p.exceptionDetails?.text || "uncaught exception");
+  });
+  browser.on("Runtime.consoleAPICalled", (p) => {
+    if (p.type === "error") consoleErrors.push(p.args.map((a) => a.value || a.description).join(" "));
+  });
+  browser.on("Network.responseReceived", (p) => {
+    if (p.response.status >= 400) failedResources.push(`${p.response.status} ${p.response.url}`);
+  });
+
+  try {
+    await browser.send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await browser.navigateAndWait(server.url);
+    await browser.waitForCondition(
+      `window.__FAULTTRAIL_BRIDGE__ && window.__FAULTTRAIL_BRIDGE__.getStatus().initialized === true && window.__FAULTTRAIL_UI_STATE__().activeFixtureId === "case_b_conflict"`
+    );
+
+    // 01. Normal startup, Wasm init, default case_b_conflict + synthetic demo banner
+    const st01 = await browser.evaluate(`({
+      wasm: window.__FAULTTRAIL_BRIDGE__.getStatus(),
+      ui: window.__FAULTTRAIL_UI_STATE__(),
+      demoVisible: document.getElementById("demo-banner").classList.contains("visible"),
+      demoText: document.getElementById("demo-banner").textContent,
+    })`);
+    assert(st01.wasm.initialized && st01.wasm.wasmCallCount >= 4, "01: Wasm initialized & invoked");
+    assert(st01.demoVisible && st01.demoText.includes("合成演示数据"), "01: synthetic demo banner visible");
+    mark("01_startup_and_wasm_init", `wasmCallCount=${st01.wasm.wasmCallCount}`);
+
+    // 05. Same-commit conflict dual-record highlighting (case_b_conflict) + Screenshot 1
+    const st05 = await browser.evaluate(`(() => {
+      const primaryBtn = document.querySelector('.witness-card[data-witness-key="primary"]');
+      if (!primaryBtn) throw new Error("05: primary witness card missing");
+      primaryBtn.click();
+      const hlNodes = Array.from(document.querySelectorAll(".commit-node.is-highlighted")).map(n => n.dataset.commitId);
+      const hlObs = Array.from(document.querySelectorAll(".obs-row.is-hl-obs")).map(n => Number(n.dataset.obsId));
+      const sameCards = document.querySelectorAll('.witness-card[data-witness-kind="SAME_COMMIT_CONFLICT"]').length;
+      const crossCards = document.querySelectorAll('.witness-card[data-witness-kind="CROSS_COMMIT_INVERSION"]').length;
+      return { hlNodes, hlObs, sameCards, crossCards };
+    })()`);
+    assert(st05.hlNodes.includes("v1"), "05: v1 highlighted on timeline");
+    assert(st05.hlObs.includes(1) && st05.hlObs.includes(2) && st05.hlObs.length === 2, `05: dual obs #1 & #2 highlighted, got ${st05.hlObs}`);
+    assert(st05.sameCards >= 1 && st05.crossCards === 2, "05: 1 same-commit + 2 cross-commit witnesses");
+    if (captureScreenshots) {
+      await browser.screenshot(path.join(repoRoot, "docs", "screenshots", "investigation-conflict.png"));
+    }
+    mark("05_same_commit_dual_obs_highlight", `hlObs=[${st05.hlObs.join(",")}]`);
+
+    // 06. Cross-commit conflict linkage & clear highlight
+    const st06 = await browser.evaluate(`(() => {
+      const crossBtn = document.querySelector('.witness-card[data-witness-key="cross-0"]');
+      if (!crossBtn) throw new Error("06: cross witness card missing");
+      crossBtn.click();
+      const hlNodes = Array.from(document.querySelectorAll(".commit-node.is-highlighted")).map(n => n.dataset.commitId);
+      const hlObs = Array.from(document.querySelectorAll(".obs-row.is-hl-obs")).map(n => Number(n.dataset.obsId));
+      document.getElementById("btn-clear-highlight").click();
+      const afterClear = document.querySelectorAll(".obs-row.is-hl-obs").length;
+      return { hlNodes, hlObs, afterClear };
+    })()`);
+    assert(st06.hlNodes.length === 2 && st06.hlObs.length === 2 && st06.afterClear === 0, "06: cross-commit highlight & clear");
+    mark("06_cross_commit_linkage_and_clear");
+
+    // Helper inside browser to switch fixture and wait until loaded
+    const loadFx = async (id) => {
+      await browser.evaluate(`(() => {
+        const sel = document.getElementById("fixture-select");
+        sel.value = ${JSON.stringify(id)};
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await browser.waitForCondition(
+        `!window.__FAULTTRAIL_UI_STATE__().fixturePending && window.__FAULTTRAIL_UI_STATE__().activeFixtureId === ${JSON.stringify(id)}`
+      );
+    };
+
+    // 03 & 04. Switch all 7 fixtures + check case_a_located monotone localization
+    await loadFx("case_a_located");
+    const st04 = await browser.evaluate(`({
+      overview: document.getElementById("overview-grid").textContent,
+      locatedNode: document.querySelector(".commit-node.is-located")?.dataset.commitId,
+      retestText: document.getElementById("pane-retest").textContent,
+    })`);
+    assert(st04.locatedNode === "v2" && st04.overview.includes("已定位 v2"), "04: case_a_located shows Located v2");
+    assert(st04.retestText.includes("当前无复测建议"), "04: empty retest state on monotone case A");
+    mark("04_monotone_localization_case_a");
+
+    // 07 & 10. case_e_non_monotone transitions [2,2],[4,4],[5,5] + retest linkage + Screenshot 2
+    await loadFx("case_e_non_monotone");
+    const st07 = await browser.evaluate(`(() => {
+      const trs = Array.from(document.querySelectorAll("#pane-transitions .tr-card")).map(c => c.dataset.spanLo + "," + c.dataset.spanHi);
+      document.getElementById("tab-retest").click();
+      const firstRetest = document.querySelector("#pane-retest .retest-card");
+      if (firstRetest) firstRetest.click();
+      return { trs, retestCount: document.querySelectorAll("#pane-retest .retest-card").length, hlCommits: window.__FAULTTRAIL_UI_STATE__().highlightedCommits };
+    })()`);
+    assert(
+      st07.trs.includes("2,2") && st07.trs.includes("4,4") && st07.trs.includes("5,5"),
+      `07: expected [2,2],[4,4],[5,5], got ${st07.trs}`
+    );
+    assert(st07.retestCount > 0 && st07.hlCommits.length > 0, "10: retest suggestion click links to timeline");
+    if (captureScreenshots) {
+      await browser.screenshot(path.join(repoRoot, "docs", "screenshots", "retest-analysis.png"));
+    }
+    mark("07_non_monotone_case_e", `spans=[${st07.trs.join(" | ")}]`);
+    mark("10_retest_priority_and_linkage", `suggestions=${st07.retestCount}`);
+
+    // 11. case_d_retry_forbidden, case_d_step_budget, case_d_obs_budget
+    await loadFx("case_d_retry_forbidden");
+    const d1 = await browser.evaluate(`({ text: document.getElementById("pane-retest").textContent, auto: document.querySelector(".retest-card")?.dataset.autoTestable })`);
+    assert(d1.text.includes("RETRY_FORBIDDEN_BY_OBSERVATION") && d1.auto === "false", "11: D1 retry forbidden");
+
+    await loadFx("case_d_step_budget");
+    const d2 = await browser.evaluate(`({ text: document.getElementById("pane-retest").textContent, auto: document.querySelector(".retest-card")?.dataset.autoTestable })`);
+    assert(d2.text.includes("ENGINE_STEP_BUDGET_EXHAUSTED") && d2.auto === "false", "11: D2 step budget");
+
+    await loadFx("case_d_obs_budget");
+    const d3 = await browser.evaluate(`({ text: document.getElementById("pane-retest").textContent, auto: document.querySelector(".retest-card")?.dataset.autoTestable })`);
+    assert(d3.text.includes("OBSERVATION_BUDGET_EXHAUSTED") && d3.auto === "false", "11: D3 obs budget");
+    mark("11_retry_forbidden_and_budgets");
+
+    // 13 & 15. case_c_tampered -> Verify -> v2 -> v1, EVENT_MODIFIED, OUTCOME_CHANGED, MATCH + Screenshot 3
+    await loadFx("case_c_tampered");
+    await browser.evaluate(`document.getElementById("btn-verify").click()`);
+    await browser.waitForCondition(`document.getElementById("pane-seal").textContent.includes("CHANGED_OR_MISMATCH")`);
+    const st13 = await browser.evaluate(`document.getElementById("pane-seal").textContent`);
+    assert(
+      st13.includes("EVENT_MODIFIED") &&
+        st13.includes("OUTCOME_CHANGED") &&
+        st13.includes("CHANGED_OR_MISMATCH") &&
+        st13.includes("MATCH") &&
+        st13.includes("v2") &&
+        st13.includes("v1"),
+      "13: case_c_tampered comparison complete"
+    );
+    if (captureScreenshots) {
+      await browser.screenshot(path.join(repoRoot, "docs", "screenshots", "seal-comparison.png"));
+    }
+    mark("03_all_7_fixtures_switched");
+    mark("13_tampered_v2_to_v1_comparison");
+
+    // 15. Wrong anchor (MISMATCH) & missing anchor (NOT_PROVIDED)
+    await loadFx("case_a_located");
+    await browser.evaluate(`document.getElementById("btn-verify").click()`);
+    assert((await browser.evaluate(`document.getElementById("pane-seal").textContent`)).includes("MATCH"), "15: MATCH");
+    await browser.evaluate(`(() => { const i = document.getElementById("input-expected-sha"); i.value = "0".repeat(64); i.dispatchEvent(new Event("input", { bubbles: true })); document.getElementById("btn-verify").click(); })()`);
+    assert((await browser.evaluate(`document.getElementById("pane-seal").textContent`)).includes("MISMATCH"), "15: MISMATCH");
+    await browser.evaluate(`(() => { const i = document.getElementById("input-expected-sha"); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); document.getElementById("btn-verify").click(); })()`);
+    assert((await browser.evaluate(`document.getElementById("pane-seal").textContent`)).includes("NOT_PROVIDED"), "15: NOT_PROVIDED");
+    mark("15_anchor_match_mismatch_missing");
+
+    // Helper to inject a local file into file-session or file-manifest
+    const pickLocal = async (inputId, name, buf) => {
+      const b64 = buf.toString("base64");
+      await browser.evaluate(`(() => {
+        const bin = atob(${JSON.stringify(b64)});
+        const u = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        const inp = document.getElementById(${JSON.stringify(inputId)});
+        const dt = new DataTransfer();
+        dt.items.add(new File([u], ${JSON.stringify(name)}));
+        inp.files = dt.files;
+        inp.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      if (inputId === "file-session") {
+        await browser.waitForCondition(`!window.__FAULTTRAIL_UI_STATE__().sessionPending && window.__FAULTTRAIL_UI_STATE__().sessionName === ${JSON.stringify(name)}`);
+      } else {
+        await browser.waitForCondition(`!window.__FAULTTRAIL_UI_STATE__().manifestPending && window.__FAULTTRAIL_UI_STATE__().manifestName === ${JSON.stringify(name)}`);
+      }
+    };
+
+    // 08. Non-singleton evidence gap [1, 3]
+    await pickLocal("file-session", "gap.session", dyn.gap);
+    const st08 = await browser.evaluate(`document.getElementById("pane-transitions").textContent`);
+    assert(st08.includes("[1, 3]") && st08.includes("存在中间证据缺口"), "08: non-singleton gap [1, 3] rendered");
+    mark("08_evidence_gap_non_singleton");
+
+    // 09. Retracted + active observation displayed together
+    await pickLocal("file-session", "ret.session", dyn.retracted);
+    const st09 = await browser.evaluate(`(() => {
+      document.querySelector('.commit-node[data-commit-index="1"]').click();
+      return {
+        badge: document.querySelector('.commit-node[data-commit-index="1"] .cn-retract-badge')?.textContent || "",
+        retractedRows: document.querySelectorAll(".obs-row.is-retracted").length,
+        totalRows: document.querySelectorAll(".obs-row").length,
+      };
+    })()`);
+    assert(st09.badge.includes("已撤回 1") && st09.retractedRows === 1 && st09.totalRows === 2, "09: retracted + active shown together");
+    mark("09_retracted_and_active_observations");
+
+    // 12. Truncation warning banner (51-commit 73-pair session)
+    await pickLocal("file-session", "tr51.session", dyn.truncated51);
+    const st12 = await browser.evaluate(`document.getElementById("pane-conflicts").textContent`);
+    assert(st12.includes("witnesses_truncated=true"), "12: truncation banner visible");
+    mark("12_truncation_banner_shown");
+
+    // 14. Evidence changed WITHOUT outcome change
+    const caseASealBuf = fs.readFileSync(path.join(repoRoot, "web", "fixtures", "case_a_located.seal.json"));
+    await pickLocal("file-session", "same_out.session", dyn.sameOutcomeChanged);
+    await pickLocal("file-manifest", "case_a.seal.json", caseASealBuf);
+    await browser.evaluate(`document.getElementById("btn-verify").click()`);
+    const st14 = await browser.evaluate(`document.getElementById("pane-seal").textContent`);
+    assert(st14.includes("CHANGED_OR_MISMATCH") && st14.includes("结论变化：false") && st14.includes("EVENT_ADDED"), "14: evidence changed but outcome_changed=false");
+    mark("14_evidence_changed_outcome_unchanged");
+
+    // 16. Corrupted session & corrupted manifest
+    await pickLocal("file-manifest", "bad.json", Buffer.from("{corrupt"));
+    await browser.evaluate(`document.getElementById("btn-verify").click()`);
+    const st16m = await browser.evaluate(`({ text: document.getElementById("pane-seal").textContent, okBoxes: document.querySelectorAll("#pane-seal .ok-box").length })`);
+    assert(st16m.text.includes("INVALID_INPUT") && st16m.okBoxes === 0, "16: corrupt manifest not green");
+    await pickLocal("file-session", "bad.session", Buffer.from("not-a-valid-session\n"));
+    assert((await browser.evaluate(`document.getElementById("error-box").textContent`)).includes("SESSION_DECODE_ERROR"), "16: corrupt session error");
+    mark("16_corrupt_session_and_manifest");
+
+    // 17 & 23. Special ASCII chars safe DOM + dynamic non-fixture session cross-checked against CLI
+    await pickLocal("file-session", "special.session", dyn.specialChars);
+    const st17 = await browser.evaluate(`(() => {
+      const injectedB = document.querySelectorAll("#timeline-viewport b, #commit-inspector b, #pane-conflicts b").length;
+      const ids = Array.from(document.querySelectorAll(".commit-node")).map(n => n.dataset.commitId);
+      const ana = window.__FAULTTRAIL_BRIDGE__.analyze(new Uint8Array(0)); // untouched check
+      document.getElementById("btn-analyze").click();
+      const rawAna = JSON.parse(document.getElementById("raw-output").textContent).result;
+      document.getElementById("btn-next").click();
+      const rawNext = JSON.parse(document.getElementById("raw-output").textContent).result;
+      return { injectedB, ids, rawAna, rawNext };
+    })()`);
+    assert(st17.injectedB === 0, "17: zero injected <b> HTML tags");
+    assert(st17.ids.includes("v|1") && st17.ids.includes("<b>x</b>") && st17.ids.includes("`q`") && st17.ids.includes("a\\b") && st17.ids.includes(dyn.longId), "17: all special & long IDs preserved verbatim");
+    assert(JSON.stringify(st17.rawAna) === JSON.stringify(cliSpecialAna), "23: dynamic session analyze matches CLI");
+    assert(JSON.stringify(st17.rawNext) === JSON.stringify(cliSpecialNext), "23: dynamic session next matches CLI");
+    mark("17_special_chars_safe_dom");
+    mark("23_dynamic_non_fixture_matches_cli");
+
+    // 18. Real export Blob content check
+    await browser.evaluate(`document.getElementById("btn-seal").click()`);
+    const st18 = await browser.evaluate(`(async () => {
+      let captured = null;
+      const orig = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.download && this.href.startsWith("blob:")) {
+          captured = fetch(this.href).then(r => r.text()).then(t => ({ name: this.download, text: t }));
+          return;
+        }
+        return orig.apply(this, arguments);
+      };
+      document.getElementById("dl-analysis-md").click();
+      const md = await captured;
+      document.getElementById("dl-seal").click();
+      const seal = await captured;
+      HTMLAnchorElement.prototype.click = orig;
+      return { mdName: md.name, mdHasHeader: md.text.includes("# FaultTrail"), sealName: seal.name, sealFmt: JSON.parse(seal.text).format };
+    })()`);
+    assert(st18.mdHasHeader && st18.sealFmt === "faulttrail-seal", "18: real exported Markdown & Seal Blobs verified");
+    mark("18_real_file_import_and_export_review");
+
+    // 19 & 20. Rapid fixture switching & Re-initialize Loading... check
+    await browser.evaluate(`(() => {
+      const sel = document.getElementById("fixture-select");
+      sel.value = "case_a_located";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+      sel.value = "case_e_non_monotone";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await browser.waitForCondition(`!window.__FAULTTRAIL_UI_STATE__().fixturePending && window.__FAULTTRAIL_UI_STATE__().activeFixtureId === "case_e_non_monotone"`);
+    await browser.evaluate(`document.getElementById("btn-reinit").click()`);
+    await browser.waitForCondition(`window.__FAULTTRAIL_BRIDGE__.getStatus().initialized === true && document.getElementById("engine-badge").textContent === "WASM READY"`);
+    assert(!(await browser.evaluate(`document.getElementById("session-file-status").textContent`)).includes("Loading"), "19: no residual Loading... after reinit");
+    mark("19_reinit_loading_reset");
+    mark("20_rapid_fixture_switch_invalidation");
+
+    // 21. 4 desktop viewports layout check (zero page-level horizontal overflow)
+    await loadFx("case_b_conflict");
+    const viewports = [
+      [1280, 720],
+      [1366, 768],
+      [1440, 900],
+      [1920, 1080],
+    ];
+    const vpReport = {};
+    for (const [w, h] of viewports) {
+      await browser.send("Emulation.setDeviceMetricsOverride", {
+        width: w,
+        height: h,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      const metrics = await browser.evaluate(`({
+        innerWidth: window.innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+      })`);
+      assert(metrics.scrollWidth <= metrics.innerWidth, `21: horizontal overflow at ${w}x${h}: scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`);
+      vpReport[`${w}x${h}`] = `ok (${metrics.scrollWidth}/${metrics.innerWidth})`;
+    }
+    mark("21_four_desktop_viewports", vpReport);
+
+    assert(exceptions.length === 0, `Uncaught exceptions: ${exceptions.join("; ")}`);
+    assert(consoleErrors.length === 0, `Unexpected console.error: ${consoleErrors.join("; ")}`);
+    assert(failedResources.length === 0, `Failed network resources: ${failedResources.join("; ")}`);
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+
+  // === 02. Subpath /faulttrail/ verification ===
+  {
+    const subServer = await createStaticServer({ rootDir: distDir, basePath: "/faulttrail/", port: 0 });
+    const subBrowser = await launchBrowser();
+    const subErrs = [];
+    subBrowser.on("Runtime.exceptionThrown", (p) => subErrs.push(p.exceptionDetails?.text || "err"));
+    try {
+      await subBrowser.navigateAndWait(subServer.url);
+      await subBrowser.waitForCondition(
+        `window.__FAULTTRAIL_BRIDGE__ && window.__FAULTTRAIL_BRIDGE__.getStatus().initialized === true && window.__FAULTTRAIL_UI_STATE__().activeFixtureId === "case_b_conflict"`
+      );
+      await subBrowser.evaluate(`(() => {
+        const sel = document.getElementById("fixture-select");
+        sel.value = "case_a_located";
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      await subBrowser.waitForCondition(`!window.__FAULTTRAIL_UI_STATE__().fixturePending && window.__FAULTTRAIL_UI_STATE__().activeFixtureId === "case_a_located"`);
+      assert(subErrs.length === 0, `02 subpath exceptions: ${subErrs.join("; ")}`);
+      mark("02_root_and_subpath_loading", "/ and /faulttrail/ OK");
+    } finally {
+      await subBrowser.close();
+      await subServer.close();
+    }
+  }
+
+  // === 22. Engine unavailable (HTTP 404 Wasm) & recovery ===
+  {
+    let blockWasm = true;
+    const negServer = await createStaticServer({
+      rootDir: distDir,
+      basePath: "/",
+      port: 0,
+      overrideHandler: (req, res, pathname) => {
+        if (blockWasm && pathname.endsWith("/faulttrail.wasm")) {
+          res.writeHead(404, { "Content-Type": "text/plain" });
+          res.end("Not Found");
+          return true;
+        }
+        return false;
+      },
+    });
+    const negBrowser = await launchBrowser();
+    try {
+      await negBrowser.navigateAndWait(negServer.url);
+      await negBrowser.waitForCondition(`document.getElementById("engine-badge").textContent === "ENGINE UNAVAILABLE"`);
+      const disabledBtn = await negBrowser.evaluate(`document.getElementById("btn-analyze").disabled`);
+      assert(disabledBtn === true, "22: operations disabled when Wasm unavailable");
+      // Restore Wasm and click Re-initialize to verify recovery
+      blockWasm = false;
+      await negBrowser.evaluate(`document.getElementById("btn-reinit").click()`);
+      await negBrowser.waitForCondition(`document.getElementById("engine-badge").textContent === "WASM READY"`);
+      mark("22_engine_unavailable_and_recovery");
+    } finally {
+      await negBrowser.close();
+      await negServer.close();
+    }
+  }
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+
+  console.log("WORKBENCH_REGRESSION_PASS");
+  console.log(
+    JSON.stringify(
+      {
+        passed,
+        failed: 0,
+        uncaughtExceptions: 0,
+        consoleErrors: 0,
+        failedResources: 0,
+        screenshotsCaptured: captureScreenshots,
+        checks,
+      },
+      null,
+      2
+    )
+  );
+}
+
+main().catch((err) => {
+  console.error(`workbench_regression failed: ${err && err.stack ? err.stack : err}`);
+  process.exit(1);
+});
