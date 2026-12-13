@@ -25,6 +25,105 @@ function assert(cond, msg) {
   if (!cond) throw new Error(`Workbench assertion failed: ${msg}`);
 }
 
+function assertVerifyStateExact(actual, expected, label) {
+  assert(actual && actual.env && actual.env.ok === true, `${label}: verify envelope ok`);
+  const env = actual.env;
+  const res = env.result;
+  assert(env.exit_code === expected.exit_code, `${label}: exit_code expected ${expected.exit_code}, got ${env.exit_code}`);
+  assert(res.status === expected.status, `${label}: status expected ${expected.status}, got ${res.status}`);
+  assert(
+    res.integrity.expected_anchor === expected.expected_anchor,
+    `${label}: expected_anchor expected ${expected.expected_anchor}, got ${res.integrity.expected_anchor}`
+  );
+  assert(
+    res.replay.outcome_changed === expected.outcome_changed,
+    `${label}: outcome_changed expected ${expected.outcome_changed}, got ${res.replay.outcome_changed}`
+  );
+  assert(res.diff_count === expected.diff_count, `${label}: diff_count expected ${expected.diff_count}, got ${res.diff_count}`);
+  assert(
+    actual.bannerClass === expected.bannerClass,
+    `${label}: UI banner class expected ${expected.bannerClass}, got ${actual.bannerClass}`
+  );
+  assert(
+    actual.bannerText.includes(`核验结论：${expected.status}（`) &&
+      actual.bannerText.includes(`外部摘要锚点：${expected.expected_anchor}（`),
+    `${label}: UI banner exact tokens missing in '${actual.bannerText}'`
+  );
+}
+
+function runVerifyAssertionNegativeSelfTests() {
+  const mkSample = (status, anchor, exitCode, outcomeChanged, diffCount, bannerClass) => ({
+    env: {
+      ok: true,
+      exit_code: exitCode,
+      result: {
+        status,
+        integrity: { expected_anchor: anchor },
+        replay: { outcome_changed: outcomeChanged },
+        diff_count: diffCount,
+      },
+    },
+    bannerClass,
+    bannerText: `核验结论：${status}（exit_code=${exitCode}） · 外部摘要锚点：${anchor}（来源=USER）`,
+  });
+
+  const mustThrow = (fn, name) => {
+    let threw = false;
+    try {
+      fn();
+    } catch (_) {
+      threw = true;
+    }
+    assert(threw, `Negative self-test '${name}' MUST reject mismatched anchor`);
+  };
+
+  const mismatchSample = mkSample("CHANGED_OR_MISMATCH", "MISMATCH", 7, null, 1, "err-banner");
+  const matchSample = mkSample("VERIFIED", "MATCH", 0, false, 0, "ok-box");
+  const notProvidedSample = mkSample("VERIFIED", "NOT_PROVIDED", 0, false, 0, "warn-banner");
+
+  mustThrow(
+    () =>
+      assertVerifyStateExact(
+        mismatchSample,
+        { status: "VERIFIED", expected_anchor: "MATCH", exit_code: 0, outcome_changed: false, diff_count: 0, bannerClass: "ok-box" },
+        "neg_mismatch_as_match"
+      ),
+    "MISMATCH rejected by MATCH assertion"
+  );
+  mustThrow(
+    () =>
+      assertVerifyStateExact(
+        matchSample,
+        { status: "CHANGED_OR_MISMATCH", expected_anchor: "MISMATCH", exit_code: 7, outcome_changed: null, diff_count: 1, bannerClass: "err-banner" },
+        "neg_match_as_mismatch"
+      ),
+    "MATCH rejected by MISMATCH assertion"
+  );
+  mustThrow(
+    () =>
+      assertVerifyStateExact(
+        notProvidedSample,
+        { status: "VERIFIED", expected_anchor: "MATCH", exit_code: 0, outcome_changed: false, diff_count: 0, bannerClass: "ok-box" },
+        "neg_not_provided_as_match"
+      ),
+    "NOT_PROVIDED rejected by MATCH assertion"
+  );
+  mustThrow(
+    () =>
+      assertVerifyStateExact(
+        notProvidedSample,
+        { status: "CHANGED_OR_MISMATCH", expected_anchor: "MISMATCH", exit_code: 7, outcome_changed: null, diff_count: 1, bannerClass: "err-banner" },
+        "neg_not_provided_as_mismatch"
+      ),
+    "NOT_PROVIDED rejected by MISMATCH assertion"
+  );
+  return {
+    mismatchRejectedByMatch: true,
+    matchRejectedByMismatch: true,
+    notProvidedRejectedByMatchAndMismatch: true,
+  };
+}
+
 function runCli(cliJs, args) {
   const res = spawnSync(process.execPath, [cliJs, ...args], {
     cwd: repoRoot,
@@ -305,38 +404,105 @@ async function main() {
     assert(d3.text.includes("OBSERVATION_BUDGET_EXHAUSTED") && d3.text.includes("max_observations=2") && d3.auto === "false", "11: D3 obs budget & limits");
     mark("11_retry_forbidden_and_budgets", "D1/D2(incomplete=warn)/D3 PASS");
 
-    // 13 & 15. case_c_tampered -> Verify -> v2 -> v1, EVENT_MODIFIED, OUTCOME_CHANGED, MATCH + Screenshot 3
+    // 13 & 15. Exact 6-case verification matrix (Case A & Case C x {correct, wrong, empty}) + Screenshot 3
+    const negSelfTests = runVerifyAssertionNegativeSelfTests();
+    const runVerifyWithAnchor = async (anchorValue) => {
+      await browser.evaluate(`(() => {
+        const inp = document.getElementById("input-expected-sha");
+        if (${JSON.stringify(anchorValue)} !== null) {
+          inp.value = ${JSON.stringify(anchorValue)};
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        document.getElementById("btn-verify").click();
+      })()`);
+      return await browser.evaluate(`(() => {
+        const env = JSON.parse(document.getElementById("raw-output").textContent);
+        const banner = document.querySelector("#pane-seal > div");
+        return {
+          env,
+          bannerClass: banner ? banner.className : "",
+          bannerText: banner ? banner.textContent : "",
+          paneText: document.getElementById("pane-seal").textContent,
+        };
+      })()`);
+    };
+
+    const verifyMatrix = [];
+    const CASE_A_ANCHOR = "83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090";
+    const WRONG_ANCHOR = "0".repeat(64);
+
+    // Case C (Tampered) #4: correct original anchor -> CHANGED_OR_MISMATCH, MATCH, exit 7, outcome_changed=true, diff_count=2
     await loadFx("case_c_tampered");
-    await browser.evaluate(`document.getElementById("btn-verify").click()`);
-    await browser.waitForCondition(`document.getElementById("pane-seal").textContent.includes("CHANGED_OR_MISMATCH")`);
-    const st13 = await browser.evaluate(`document.getElementById("pane-seal").textContent`);
+    const m4 = await runVerifyWithAnchor(null); // uses Case C demo anchor (= Case A original anchor)
+    assertVerifyStateExact(
+      m4,
+      { status: "CHANGED_OR_MISMATCH", expected_anchor: "MATCH", exit_code: 7, outcome_changed: true, diff_count: 2, bannerClass: "err-banner" },
+      "matrix_4_case_c_correct_anchor"
+    );
     assert(
-      st13.includes("EVENT_MODIFIED") &&
-        st13.includes("OUTCOME_CHANGED") &&
-        st13.includes("CHANGED_OR_MISMATCH") &&
-        st13.includes("MATCH") &&
-        st13.includes("obs #2") &&
-        st13.includes("passed → failed") &&
-        !st13.includes("undefined") &&
-        st13.includes("v2") &&
-        st13.includes("v1"),
+      m4.paneText.includes("EVENT_MODIFIED") &&
+        m4.paneText.includes("OUTCOME_CHANGED") &&
+        m4.paneText.includes("obs #2") &&
+        m4.paneText.includes("passed → failed") &&
+        !m4.paneText.includes("undefined") &&
+        m4.paneText.includes("v2") &&
+        m4.paneText.includes("v1"),
       "13: case_c_tampered comparison complete (no undefined)"
     );
     if (captureScreenshots) {
       await browser.screenshot(path.join(repoRoot, "docs", "screenshots", "seal-comparison.png"));
     }
+    verifyMatrix.push({ id: 4, case: "Case C", anchor: "correct", status: m4.env.result.status, expected_anchor: m4.env.result.integrity.expected_anchor, exit_code: m4.env.exit_code, outcome_changed: m4.env.result.replay.outcome_changed, diff_count: m4.env.result.diff_count, bannerClass: m4.bannerClass });
+
+    // Case C #5: wrong anchor -> CHANGED_OR_MISMATCH, MISMATCH, exit 7, outcome_changed=null, diff_count=2
+    const m5 = await runVerifyWithAnchor(WRONG_ANCHOR);
+    assertVerifyStateExact(
+      m5,
+      { status: "CHANGED_OR_MISMATCH", expected_anchor: "MISMATCH", exit_code: 7, outcome_changed: null, diff_count: 2, bannerClass: "err-banner" },
+      "matrix_5_case_c_wrong_anchor"
+    );
+    verifyMatrix.push({ id: 5, case: "Case C", anchor: "wrong", status: m5.env.result.status, expected_anchor: m5.env.result.integrity.expected_anchor, exit_code: m5.env.exit_code, outcome_changed: m5.env.result.replay.outcome_changed, diff_count: m5.env.result.diff_count, bannerClass: m5.bannerClass });
+
+    // Case C #6: empty anchor -> CHANGED_OR_MISMATCH, NOT_PROVIDED, exit 7, outcome_changed=true, diff_count=2
+    const m6 = await runVerifyWithAnchor("");
+    assertVerifyStateExact(
+      m6,
+      { status: "CHANGED_OR_MISMATCH", expected_anchor: "NOT_PROVIDED", exit_code: 7, outcome_changed: true, diff_count: 2, bannerClass: "err-banner" },
+      "matrix_6_case_c_empty_anchor"
+    );
+    verifyMatrix.push({ id: 6, case: "Case C", anchor: "empty", status: m6.env.result.status, expected_anchor: m6.env.result.integrity.expected_anchor, exit_code: m6.env.exit_code, outcome_changed: m6.env.result.replay.outcome_changed, diff_count: m6.env.result.diff_count, bannerClass: m6.bannerClass });
+
+    // Case A (Normal) #1: correct anchor -> VERIFIED, MATCH, exit 0, outcome_changed=false, diff_count=0, ok-box
+    await loadFx("case_a_located");
+    const m1 = await runVerifyWithAnchor(CASE_A_ANCHOR);
+    assertVerifyStateExact(
+      m1,
+      { status: "VERIFIED", expected_anchor: "MATCH", exit_code: 0, outcome_changed: false, diff_count: 0, bannerClass: "ok-box" },
+      "matrix_1_case_a_correct_anchor"
+    );
+    verifyMatrix.unshift({ id: 1, case: "Case A", anchor: "correct", status: m1.env.result.status, expected_anchor: m1.env.result.integrity.expected_anchor, exit_code: m1.env.exit_code, outcome_changed: m1.env.result.replay.outcome_changed, diff_count: m1.env.result.diff_count, bannerClass: m1.bannerClass });
+
+    // Case A #2: wrong anchor -> CHANGED_OR_MISMATCH, MISMATCH, exit 7, outcome_changed=null, diff_count=1, err-banner
+    const m2 = await runVerifyWithAnchor(WRONG_ANCHOR);
+    assertVerifyStateExact(
+      m2,
+      { status: "CHANGED_OR_MISMATCH", expected_anchor: "MISMATCH", exit_code: 7, outcome_changed: null, diff_count: 1, bannerClass: "err-banner" },
+      "matrix_2_case_a_wrong_anchor"
+    );
+    verifyMatrix.splice(1, 0, { id: 2, case: "Case A", anchor: "wrong", status: m2.env.result.status, expected_anchor: m2.env.result.integrity.expected_anchor, exit_code: m2.env.exit_code, outcome_changed: m2.env.result.replay.outcome_changed, diff_count: m2.env.result.diff_count, bannerClass: m2.bannerClass });
+
+    // Case A #3: empty anchor -> VERIFIED, NOT_PROVIDED, exit 0, outcome_changed=false, diff_count=0, warn-banner (NOT green!)
+    const m3 = await runVerifyWithAnchor("");
+    assertVerifyStateExact(
+      m3,
+      { status: "VERIFIED", expected_anchor: "NOT_PROVIDED", exit_code: 0, outcome_changed: false, diff_count: 0, bannerClass: "warn-banner" },
+      "matrix_3_case_a_empty_anchor"
+    );
+    verifyMatrix.splice(2, 0, { id: 3, case: "Case A", anchor: "empty", status: m3.env.result.status, expected_anchor: m3.env.result.integrity.expected_anchor, exit_code: m3.env.exit_code, outcome_changed: m3.env.result.replay.outcome_changed, diff_count: m3.env.result.diff_count, bannerClass: m3.bannerClass });
+
     mark("03_all_7_fixtures_switched");
     mark("13_tampered_v2_to_v1_comparison");
-
-    // 15. Wrong anchor (MISMATCH) & missing anchor (NOT_PROVIDED)
-    await loadFx("case_a_located");
-    await browser.evaluate(`document.getElementById("btn-verify").click()`);
-    assert((await browser.evaluate(`document.getElementById("pane-seal").textContent`)).includes("MATCH"), "15: MATCH");
-    await browser.evaluate(`(() => { const i = document.getElementById("input-expected-sha"); i.value = "0".repeat(64); i.dispatchEvent(new Event("input", { bubbles: true })); document.getElementById("btn-verify").click(); })()`);
-    assert((await browser.evaluate(`document.getElementById("pane-seal").textContent`)).includes("MISMATCH"), "15: MISMATCH");
-    await browser.evaluate(`(() => { const i = document.getElementById("input-expected-sha"); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); document.getElementById("btn-verify").click(); })()`);
-    assert((await browser.evaluate(`document.getElementById("pane-seal").textContent`)).includes("NOT_PROVIDED"), "15: NOT_PROVIDED");
-    mark("15_anchor_match_mismatch_missing");
+    mark("15_anchor_6_case_matrix_and_negative_self_tests", { negativeSelfTests: negSelfTests, matrix: verifyMatrix });
 
     // Helper to inject a local file into file-session or file-manifest
     const pickLocal = async (inputId, name, buf) => {

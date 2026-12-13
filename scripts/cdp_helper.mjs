@@ -47,6 +47,7 @@ export async function launchBrowser() {
     [
       "--headless=new",
       "--disable-gpu",
+      ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
       "--no-first-run",
       "--no-default-browser-check",
       "--remote-debugging-port=0",
