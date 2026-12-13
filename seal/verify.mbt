@@ -330,16 +330,50 @@ pub fn verify_session(
   let cur_events = session_to_sealed_events(current)
   let cur_outcome = sealed_outcome_from_session(current)
 
+  // Enforce the same non-empty Observation.note boundary as `create_seal`:
+  // seal canonical_version 1 cannot losslessly bind notes, so `verify_session`
+  // must refuse a full VERIFIED verdict without leaking the note text.
+  let raw_current_events = current.events()
+  let mut has_unsupported_note = false
+  for i = 0; i < raw_current_events.length(); i = i + 1 {
+    match raw_current_events[i] {
+      @session.Recorded(obs) =>
+        if obs.note.length() > 0 {
+          has_unsupported_note = true
+          let commit_opt = current.sequence().at(obs.index)
+          push_diff(
+            diffs,
+            make_diff(
+              UnsupportedNote,
+              "events",
+              "observation #\{obs.id} at event position \{i} carries a non-empty note unsupported by seal canonical_version 1",
+              current_event_pos=Some(i),
+              current_obs_id=Some(obs.id),
+              current_commit=commit_opt,
+              current_commit_index=Some(obs.index),
+              field=Some("note"),
+            ),
+            truncated,
+          )
+        }
+      @session.Retracted(_) => ()
+    }
+  }
+
   let pre_session_diff_count = diffs.length()
   compare_sequences(manifest.commits, cur_commits, diffs, truncated)
   compare_rules(manifest.rules, cur_rules, diffs, truncated)
   compare_events(manifest.events, cur_events, diffs, truncated)
-  let session_matches_seal = diffs.length() == pre_session_diff_count &&
-    !truncated.val
+  let session_matches_seal : Bool? = if has_unsupported_note {
+    None
+  } else {
+    Some(diffs.length() == pre_session_diff_count && !truncated.val)
+  }
 
-  // Outcome comparison only against a trusted baseline (never treat untrusted
-  // manifest claims as a trusted baseline).
-  let outcome_changed : Bool? = if baseline_trusted {
+  // Outcome comparison only against a trusted baseline when full verification
+  // is supported (never treat untrusted manifests or unsupported notes as
+  // confirmed match).
+  let outcome_changed : Bool? = if baseline_trusted && !has_unsupported_note {
     let changed = cur_outcome != manifest.outcome
     if changed {
       push_diff(
@@ -360,10 +394,10 @@ pub fn verify_session(
     None
   }
 
-  let status = if truncated.val {
+  let status = if truncated.val || has_unsupported_note {
     UnsupportedOrIncomplete
   } else if baseline_trusted &&
-    session_matches_seal &&
+    session_matches_seal == Some(true) &&
     outcome_changed == Some(false) &&
     diffs.length() == 0 {
     Verified
@@ -382,7 +416,7 @@ pub fn verify_session(
       seal_digest_ok: Some(seal_ok),
       expected_anchor: anchor_status,
       session_valid: true,
-      session_matches_seal: Some(session_matches_seal),
+      session_matches_seal,
       manifest_seal_sha256: Some(manifest.digests.seal_sha256),
       recomputed_seal_sha256: Some(recomputed.seal_sha256),
     },

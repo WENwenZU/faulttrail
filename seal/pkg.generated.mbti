@@ -117,6 +117,7 @@ pub(all) enum DiffKind {
   SessionInvalid
   UnsupportedVersion
   UnsupportedAlgorithm
+  UnsupportedNote
 }
 pub fn DiffKind::code(Self) -> String
 

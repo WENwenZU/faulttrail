@@ -23,6 +23,7 @@ pub(all) enum DiffKind {
   SessionInvalid
   UnsupportedVersion
   UnsupportedAlgorithm
+  UnsupportedNote
 }
 
 ///|
@@ -41,6 +42,7 @@ pub fn DiffKind::code(self : DiffKind) -> String {
     SessionInvalid => "SESSION_INVALID"
     UnsupportedVersion => "UNSUPPORTED_VERSION"
     UnsupportedAlgorithm => "UNSUPPORTED_ALGORITHM"
+    UnsupportedNote => "UNSUPPORTED_NOTE"
   }
 }
 

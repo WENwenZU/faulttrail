@@ -317,3 +317,204 @@ test "Case H: tampered sealed outcome distinguishes internal digest, external an
   assert_eq(r3.replay.baseline_trusted, false)
   assert_eq(r3.replay.outcome_changed, None)
 }
+
+///|
+fn assert_note_rejected(
+  report : VerifyReport,
+  expected_pos : Int32,
+  expected_obs_id : Int32,
+  expected_commit : String,
+  expected_anchor : AnchorStatus,
+  secret_note : String,
+) -> Unit raise {
+  assert_eq(report.status, UnsupportedOrIncomplete)
+  assert_eq(report.integrity.manifest_valid, true)
+  assert_eq(report.integrity.expected_anchor, expected_anchor)
+  assert_eq(report.integrity.session_valid, true)
+  assert_eq(report.integrity.session_matches_seal, None)
+  assert_eq(report.replay.outcome_changed, None)
+  assert_true(report.diffs.length() >= 1)
+
+  let mut matched = false
+  for d in report.diffs {
+    assert_true(!d.detail.contains(secret_note))
+    if d.kind == UnsupportedNote &&
+      d.section == "events" &&
+      d.current_event_pos == Some(expected_pos) &&
+      d.current_obs_id == Some(expected_obs_id) &&
+      d.current_commit == Some(expected_commit) &&
+      d.field == Some("note") &&
+      d.old_value == None &&
+      d.new_value == None {
+      matched = true
+    }
+  }
+  assert_true(matched)
+
+  let json = verify_report_json(report)
+  assert_true(parse_json_strict(json) is Ok(_))
+  assert_true(json.contains("\"status\":\"UNSUPPORTED_OR_INCOMPLETE\""))
+  assert_true(json.contains("\"session_valid\":true"))
+  assert_true(json.contains("\"session_matches_seal\":null"))
+  assert_true(json.contains("\"outcome_changed\":null"))
+  assert_true(json.contains("\"kind\":\"UNSUPPORTED_NOTE\""))
+  assert_true(json.contains("\"field\":\"note\""))
+  assert_true(!json.contains(secret_note))
+}
+
+///|
+test "Phase 2.1: verify_session rejects non-empty notes at first, middle, last, and retracted positions without leaking note text" {
+  let base = case_a_session()
+  let manifest = create_seal(base).unwrap()
+  let anchor = manifest.digests.seal_sha256
+
+  // 1 & 9: Note-free session still verifies cleanly with unchanged canonical digest
+  assert_eq(
+    anchor, "83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090",
+  )
+  assert_eq(
+    verify_session(manifest, base, expected_sha256=Some(anchor)).status,
+    Verified,
+  )
+
+  let seq = @version.Sequence::from_ids(["v0", "v1", "v2"]).unwrap()
+
+  // 2: First observation (#0, pos 0, v0) carries a non-empty note
+  let s_first = @session.Session::start(seq).unwrap()
+  let _ = s_first.observe(0, @engine.Passed, note="first-secret-note").unwrap()
+  let _ = s_first.observe(2, @engine.Failed).unwrap()
+  let _ = s_first.observe(1, @engine.Passed).unwrap()
+  assert_true(create_seal(s_first) is Err(UnsupportedNote(0)))
+  assert_note_rejected(
+    verify_session(manifest, s_first, expected_sha256=Some(anchor)),
+    0,
+    0,
+    "v0",
+    Match,
+    "first-secret-note",
+  )
+
+  // 3: Middle observation (#1, pos 1, v2) carries a non-empty note
+  let s_mid = @session.Session::start(seq).unwrap()
+  let _ = s_mid.observe(0, @engine.Passed).unwrap()
+  let _ = s_mid.observe(2, @engine.Failed, note="mid-secret-note").unwrap()
+  let _ = s_mid.observe(1, @engine.Passed).unwrap()
+  assert_true(create_seal(s_mid) is Err(UnsupportedNote(1)))
+  assert_note_rejected(
+    verify_session(manifest, s_mid, expected_sha256=Some(anchor)),
+    1,
+    1,
+    "v2",
+    Match,
+    "mid-secret-note",
+  )
+
+  // 4, 7, 8: Last observation (#2, pos 2, v1) via Session::replay with note="review-probe"
+  // Checked both WITH matching external anchor and WITHOUT external anchor
+  let replayed_with_note = @session.Session::replay(seq, [
+    @session.Recorded({
+      id: 0,
+      index: 0,
+      probe: @engine.Passed,
+      attempt: 1,
+      may_retry: false,
+      note: "",
+    }),
+    @session.Recorded({
+      id: 1,
+      index: 2,
+      probe: @engine.Failed,
+      attempt: 1,
+      may_retry: false,
+      note: "",
+    }),
+    @session.Recorded({
+      id: 2,
+      index: 1,
+      probe: @engine.Passed,
+      attempt: 1,
+      may_retry: false,
+      note: "review-probe",
+    }),
+  ]).unwrap()
+  assert_true(create_seal(replayed_with_note) is Err(UnsupportedNote(2)))
+  assert_note_rejected(
+    verify_session(manifest, replayed_with_note, expected_sha256=Some(anchor)),
+    2,
+    2,
+    "v1",
+    Match,
+    "review-probe",
+  )
+  assert_note_rejected(
+    verify_session(manifest, replayed_with_note),
+    2,
+    2,
+    "v1",
+    NotProvided,
+    "review-probe",
+  )
+
+  // 5: Retracted historical observation with non-empty note is still caught
+  let s_ret_base = case_a_session()
+  let _ = s_ret_base.retract(2).unwrap()
+  let m_ret = create_seal(s_ret_base).unwrap()
+  let s_ret_note = @session.Session::start(seq).unwrap()
+  let _ = s_ret_note.observe(0, @engine.Passed).unwrap()
+  let _ = s_ret_note.observe(2, @engine.Failed).unwrap()
+  let obs2 = s_ret_note
+    .observe(1, @engine.Passed, note="retracted-secret")
+    .unwrap()
+  let _ = s_ret_note.retract(obs2.id).unwrap()
+  assert_true(create_seal(s_ret_note) is Err(UnsupportedNote(2)))
+  assert_note_rejected(
+    verify_session(
+      m_ret,
+      s_ret_note,
+      expected_sha256=Some(m_ret.digests.seal_sha256),
+    ),
+    2,
+    2,
+    "v1",
+    Match,
+    "retracted-secret",
+  )
+}
+
+///|
+test "Phase 2.1: Chinese and whitespace-only notes match create_seal boundary without leaking content" {
+  let base = case_a_session()
+  let manifest = create_seal(base).unwrap()
+  let anchor = manifest.digests.seal_sha256
+  let seq = @version.Sequence::from_ids(["v0", "v1", "v2"]).unwrap()
+
+  // Chinese note
+  let s_zh = @session.Session::start(seq).unwrap()
+  let _ = s_zh.observe(0, @engine.Passed).unwrap()
+  let _ = s_zh.observe(2, @engine.Failed).unwrap()
+  let _ = s_zh.observe(1, @engine.Passed, note="中文复核备注").unwrap()
+  assert_true(create_seal(s_zh) is Err(UnsupportedNote(2)))
+  assert_note_rejected(
+    verify_session(manifest, s_zh, expected_sha256=Some(anchor)),
+    2,
+    2,
+    "v1",
+    Match,
+    "中文复核备注",
+  )
+
+  // Whitespace-only non-empty note ("   ")
+  let s_ws = @session.Session::start(seq).unwrap()
+  let _ = s_ws.observe(0, @engine.Passed).unwrap()
+  let _ = s_ws.observe(2, @engine.Failed).unwrap()
+  let _ = s_ws.observe(1, @engine.Passed, note="   ").unwrap()
+  assert_true(create_seal(s_ws) is Err(UnsupportedNote(2)))
+  assert_note_rejected(
+    verify_session(manifest, s_ws, expected_sha256=Some(anchor)),
+    2,
+    2,
+    "v1",
+    Match,
+    "   ",
+  )
+}
