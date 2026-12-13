@@ -67,6 +67,7 @@ const state = {
   activeTab: "conflicts",
   selectedCommitIndex: 0,
   activeWitnessKey: null,
+  highlightSource: null, // "witness" | "transition" | "suggestion" | null
   highlightCommits: new Set(),
   highlightObsIds: new Set(),
   highlightSpan: null,
@@ -186,6 +187,7 @@ function setActiveTab(tabName) {
 
 function clearHighlights() {
   state.activeWitnessKey = null;
+  state.highlightSource = null;
   state.highlightCommits = new Set();
   state.highlightObsIds = new Set();
   state.highlightSpan = null;
@@ -216,6 +218,7 @@ function renderWorkbench() {
     eventModel: state.eventModel,
     selectedCommitIndex: state.selectedCommitIndex,
     activeWitnessKey: state.activeWitnessKey,
+    highlightSource: state.highlightSource,
     highlightCommits: state.highlightCommits,
     highlightObsIds: state.highlightObsIds,
     highlightSpan: state.highlightSpan,
@@ -223,11 +226,13 @@ function renderWorkbench() {
 
   const callbacks = {
     onSelectCommit: (idx) => {
+      clearHighlights();
       state.selectedCommitIndex = idx;
       renderWorkbench();
     },
     onSelectWitness: (key, w) => {
       state.activeWitnessKey = key;
+      state.highlightSource = "witness";
       state.highlightCommits = new Set([w.failed.commit_index, w.passed.commit_index]);
       state.highlightObsIds = new Set([w.failed.obs_id, w.passed.obs_id]);
       state.highlightSpan =
@@ -244,6 +249,7 @@ function renderWorkbench() {
     },
     onSelectTransition: (tr) => {
       state.activeWitnessKey = null;
+      state.highlightSource = "transition";
       state.highlightCommits = new Set([tr.from_index, tr.to_index]);
       state.highlightObsIds = new Set([...(tr.from_obs_ids || []), ...(tr.to_obs_ids || [])]);
       state.highlightSpan = { lo: tr.candidate_span.lo, hi: tr.candidate_span.hi };
@@ -253,6 +259,7 @@ function renderWorkbench() {
     },
     onSelectSuggestion: (s) => {
       state.activeWitnessKey = null;
+      state.highlightSource = "suggestion";
       state.highlightCommits = new Set([s.commit_index]);
       state.highlightObsIds = new Set(s.related_obs_ids || []);
       state.highlightSpan = s.related_span
@@ -577,6 +584,7 @@ async function loadSelectedFixture() {
   state.activeFixtureId = null;
 
   clearError();
+  el.commitSearch.value = "";
   clearAllDerivedOutputs(`Loading synthetic fixture ${fx.id}...`);
   el.fixtureDesc.textContent = `正在加载 ${fx.title}...`;
   el.sessionFileStatus.textContent = `Loading ${fx.id}.session...`;
@@ -1009,6 +1017,7 @@ function jumpToCommitByQuery() {
   const exact = dists.find((d) => d.commit_id === q);
   const partial = exact || dists.find((d) => d.commit_id.includes(q));
   if (partial) {
+    clearHighlights();
     state.selectedCommitIndex = partial.commit_index;
     renderWorkbench();
     scrollTimelineToCommit(partial.commit_index);
@@ -1110,6 +1119,7 @@ window.__FAULTTRAIL_UI_STATE__ = () => ({
   activeTab: state.activeTab,
   selectedCommitIndex: state.selectedCommitIndex,
   activeWitnessKey: state.activeWitnessKey,
+  highlightSource: state.highlightSource,
   highlightedObsIds: Array.from(state.highlightObsIds),
   highlightedCommits: Array.from(state.highlightCommits),
   sessionName: state.sessionName,

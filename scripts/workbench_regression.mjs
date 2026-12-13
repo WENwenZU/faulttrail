@@ -169,37 +169,53 @@ async function main() {
     assert(st01.demoVisible && st01.demoText.includes("合成演示数据"), "01: synthetic demo banner visible");
     mark("01_startup_and_wasm_init", `wasmCallCount=${st01.wasm.wasmCallCount}`);
 
-    // 05. Same-commit conflict dual-record highlighting (case_b_conflict) + Screenshot 1
+    // 05. Same-commit conflict dual-record highlighting + deduplicated unique witness cards (case_b_conflict) + Screenshot 1
     const st05 = await browser.evaluate(`(() => {
+      const cards = Array.from(document.querySelectorAll("#pane-conflicts .witness-card"));
+      const primaryCards = cards.filter(c => c.dataset.isPrimary === "true");
+      const sameCards = cards.filter(c => c.dataset.witnessKind === "SAME_COMMIT_CONFLICT");
+      const crossCards = cards.filter(c => c.dataset.witnessKind === "CROSS_COMMIT_INVERSION");
+      const pairs = cards.map(c => c.dataset.failedObsId + ":" + c.dataset.passedObsId);
       const primaryBtn = document.querySelector('.witness-card[data-witness-key="primary"]');
       if (!primaryBtn) throw new Error("05: primary witness card missing");
       primaryBtn.click();
       const hlNodes = Array.from(document.querySelectorAll(".commit-node.is-highlighted")).map(n => n.dataset.commitId);
       const hlObs = Array.from(document.querySelectorAll(".obs-row.is-hl-obs")).map(n => Number(n.dataset.obsId));
-      const sameCards = document.querySelectorAll('.witness-card[data-witness-kind="SAME_COMMIT_CONFLICT"]').length;
-      const crossCards = document.querySelectorAll('.witness-card[data-witness-kind="CROSS_COMMIT_INVERSION"]').length;
-      return { hlNodes, hlObs, sameCards, crossCards };
+      return { totalCards: cards.length, primaryCount: primaryCards.length, sameCount: sameCards.length, crossCount: crossCards.length, pairs, hlNodes, hlObs };
     })()`);
+    assert(st05.totalCards === 3, `05: Case B must show exactly 3 unique witness cards (no duplicate primary), got ${st05.totalCards}`);
+    assert(st05.primaryCount === 1 && st05.sameCount === 1 && st05.crossCount === 2, `05: expected 1 primary/same + 2 cross, got ${JSON.stringify(st05)}`);
     assert(st05.hlNodes.includes("v1"), "05: v1 highlighted on timeline");
     assert(st05.hlObs.includes(1) && st05.hlObs.includes(2) && st05.hlObs.length === 2, `05: dual obs #1 & #2 highlighted, got ${st05.hlObs}`);
-    assert(st05.sameCards >= 1 && st05.crossCards === 2, "05: 1 same-commit + 2 cross-commit witnesses");
     if (captureScreenshots) {
       await browser.screenshot(path.join(repoRoot, "docs", "screenshots", "investigation-conflict.png"));
     }
-    mark("05_same_commit_dual_obs_highlight", `hlObs=[${st05.hlObs.join(",")}]`);
+    mark("05_same_commit_dual_obs_highlight", `uniqueCards=${st05.totalCards} pairs=[${st05.pairs.join(",")}] hlObs=[${st05.hlObs.join(",")}]`);
 
-    // 06. Cross-commit conflict linkage & clear highlight
+    // 06. Cross-commit conflict linkage, normal commit click clears highlight, search jump clears highlight
     const st06 = await browser.evaluate(`(() => {
-      const crossBtn = document.querySelector('.witness-card[data-witness-key="cross-0"]');
+      const crossBtn = document.querySelector('.witness-card[data-witness-kind="CROSS_COMMIT_INVERSION"]');
       if (!crossBtn) throw new Error("06: cross witness card missing");
       crossBtn.click();
       const hlNodes = Array.from(document.querySelectorAll(".commit-node.is-highlighted")).map(n => n.dataset.commitId);
       const hlObs = Array.from(document.querySelectorAll(".obs-row.is-hl-obs")).map(n => Number(n.dataset.obsId));
-      document.getElementById("btn-clear-highlight").click();
-      const afterClear = document.querySelectorAll(".obs-row.is-hl-obs").length;
-      return { hlNodes, hlObs, afterClear };
+      const witnessDivider = document.querySelector("#commit-inspector .sub-divider")?.textContent || "";
+      // Clicking a normal commit node clears conflict highlight
+      document.querySelector('.commit-node[data-commit-index="0"]').click();
+      const afterCommitClick = document.querySelectorAll(".obs-row.is-hl-obs").length;
+      const afterCommitDivider = document.querySelector("#commit-inspector .sub-divider");
+      // Re-select cross witness, then search-jump to v4 -> must also clear highlight
+      document.querySelector('.witness-card[data-witness-kind="CROSS_COMMIT_INVERSION"]').click();
+      const search = document.getElementById("commit-search");
+      search.value = "v4";
+      document.getElementById("btn-commit-jump").click();
+      const afterJump = document.querySelectorAll(".obs-row.is-hl-obs").length;
+      const selectedAfterJump = window.__FAULTTRAIL_UI_STATE__().selectedCommitIndex;
+      return { hlNodes, hlObs, witnessDivider, afterCommitClick, hasDividerAfterCommit: Boolean(afterCommitDivider), afterJump, selectedAfterJump };
     })()`);
-    assert(st06.hlNodes.length === 2 && st06.hlObs.length === 2 && st06.afterClear === 0, "06: cross-commit highlight & clear");
+    assert(st06.hlNodes.length === 2 && st06.hlObs.length === 2 && st06.witnessDivider.includes("关联冲突观察"), "06: cross-commit highlight & witness divider");
+    assert(st06.afterCommitClick === 0 && !st06.hasDividerAfterCommit, "06: normal commit click cleared conflict highlight");
+    assert(st06.afterJump === 0 && st06.selectedAfterJump === 4, "06: search jump cleared conflict highlight and selected v4");
     mark("06_cross_commit_linkage_and_clear");
 
     // Helper inside browser to switch fixture and wait until loaded
@@ -214,50 +230,80 @@ async function main() {
       );
     };
 
-    // 03 & 04. Switch all 7 fixtures + check case_a_located monotone localization
+    // 03 & 04. Switch all 7 fixtures + check case_a_located monotone localization & normal transition wording (NO conflict text!)
     await loadFx("case_a_located");
-    const st04 = await browser.evaluate(`({
-      overview: document.getElementById("overview-grid").textContent,
-      locatedNode: document.querySelector(".commit-node.is-located")?.dataset.commitId,
-      retestText: document.getElementById("pane-retest").textContent,
-    })`);
+    const st04 = await browser.evaluate(`(() => {
+      const trChip = document.querySelector("#transitions-bar .tr-chip");
+      if (trChip) trChip.click();
+      const divider = document.querySelector("#commit-inspector .sub-divider")?.textContent || "";
+      return {
+        overview: document.getElementById("overview-grid").textContent,
+        locatedNode: document.querySelector(".commit-node.is-located")?.dataset.commitId,
+        retestText: document.getElementById("pane-retest").textContent,
+        divider,
+        source: window.__FAULTTRAIL_UI_STATE__().highlightSource,
+      };
+    })()`);
     assert(st04.locatedNode === "v2" && st04.overview.includes("已定位 v2"), "04: case_a_located shows Located v2");
     assert(st04.retestText.includes("当前无复测建议"), "04: empty retest state on monotone case A");
-    mark("04_monotone_localization_case_a");
+    assert(st04.source === "transition" && st04.divider.includes("区间另一端的观察记录") && !st04.divider.includes("冲突"), `04: Case A transition must NOT say conflict, got '${st04.divider}'`);
+    mark("04_monotone_localization_case_a", `divider='${st04.divider}'`);
 
-    // 07 & 10. case_e_non_monotone transitions [2,2],[4,4],[5,5] + retest linkage + Screenshot 2
+    // 07 & 10. case_e_non_monotone transitions [2,2],[4,4],[5,5] + unique 2 witnesses + recovery transition + retest linkage + Screenshot 2
     await loadFx("case_e_non_monotone");
     const st07 = await browser.evaluate(`(() => {
+      const uniqueWitnesses = document.querySelectorAll("#pane-conflicts .witness-card").length;
+      const primaryWitnesses = document.querySelectorAll('#pane-conflicts .witness-card[data-is-primary="true"]').length;
       const trs = Array.from(document.querySelectorAll("#pane-transitions .tr-card")).map(c => c.dataset.spanLo + "," + c.dataset.spanHi);
+      // Click recovery transition [4,4] -> must say 区间另一端的观察记录 (NOT conflict)
+      const recChip = document.querySelector('#transitions-bar .tr-chip.tr-b2g');
+      if (recChip) recChip.click();
+      const trDivider = document.querySelector("#commit-inspector .sub-divider")?.textContent || "";
+      // Click retest tab and first suggestion -> must say 复测建议关联的观察记录
       document.getElementById("tab-retest").click();
       const firstRetest = document.querySelector("#pane-retest .retest-card");
       if (firstRetest) firstRetest.click();
-      return { trs, retestCount: document.querySelectorAll("#pane-retest .retest-card").length, hlCommits: window.__FAULTTRAIL_UI_STATE__().highlightedCommits };
+      const sugDivider = document.querySelector("#commit-inspector .sub-divider")?.textContent || "";
+      return { uniqueWitnesses, primaryWitnesses, trs, trDivider, sugDivider, retestCount: document.querySelectorAll("#pane-retest .retest-card").length, hlCommits: window.__FAULTTRAIL_UI_STATE__().highlightedCommits };
     })()`);
+    assert(st07.uniqueWitnesses === 2 && st07.primaryWitnesses === 1, `07: Case E must show 2 unique witnesses (1 primary), got ${st07.uniqueWitnesses}/${st07.primaryWitnesses}`);
     assert(
       st07.trs.includes("2,2") && st07.trs.includes("4,4") && st07.trs.includes("5,5"),
       `07: expected [2,2],[4,4],[5,5], got ${st07.trs}`
     );
+    assert(st07.trDivider.includes("区间另一端的观察记录") && !st07.trDivider.includes("冲突"), `07: recovery transition divider='${st07.trDivider}'`);
+    assert(st07.sugDivider.includes("复测建议关联的观察记录"), `10: suggestion divider='${st07.sugDivider}'`);
     assert(st07.retestCount > 0 && st07.hlCommits.length > 0, "10: retest suggestion click links to timeline");
     if (captureScreenshots) {
       await browser.screenshot(path.join(repoRoot, "docs", "screenshots", "retest-analysis.png"));
     }
-    mark("07_non_monotone_case_e", `spans=[${st07.trs.join(" | ")}]`);
+    mark("07_non_monotone_case_e", `uniqueWitnesses=${st07.uniqueWitnesses} spans=[${st07.trs.join(" | ")}]`);
     mark("10_retest_priority_and_linkage", `suggestions=${st07.retestCount}`);
 
-    // 11. case_d_retry_forbidden, case_d_step_budget, case_d_obs_budget
+    // 11. case_d_retry_forbidden, case_d_step_budget (incomplete overview NOT green!), case_d_obs_budget
     await loadFx("case_d_retry_forbidden");
     const d1 = await browser.evaluate(`({ text: document.getElementById("pane-retest").textContent, auto: document.querySelector(".retest-card")?.dataset.autoTestable })`);
-    assert(d1.text.includes("RETRY_FORBIDDEN_BY_OBSERVATION") && d1.auto === "false", "11: D1 retry forbidden");
+    assert(d1.text.includes("RETRY_FORBIDDEN_BY_OBSERVATION") && d1.text.includes("attempt_limit=3") && d1.auto === "false", "11: D1 retry forbidden & attempt_limit");
 
     await loadFx("case_d_step_budget");
-    const d2 = await browser.evaluate(`({ text: document.getElementById("pane-retest").textContent, auto: document.querySelector(".retest-card")?.dataset.autoTestable })`);
-    assert(d2.text.includes("ENGINE_STEP_BUDGET_EXHAUSTED") && d2.auto === "false", "11: D2 step budget");
+    const d2 = await browser.evaluate(`(() => {
+      const ovCards = Array.from(document.querySelectorAll("#overview-grid .ov-card"));
+      const anaCard = ovCards[2];
+      return {
+        anaText: anaCard ? anaCard.textContent : "",
+        anaClass: anaCard ? anaCard.className : "",
+        retestText: document.getElementById("pane-retest").textContent,
+        auto: document.querySelector(".retest-card")?.dataset.autoTestable,
+      };
+    })()`);
+    assert(d2.anaText.includes("分析未完成") && d2.anaText.includes("步数预算耗尽") && d2.anaText.includes("已知观察与单调假设兼容"), `11: D2 overview incomplete text: ${d2.anaText}`);
+    assert(!d2.anaClass.includes("tone-ok") && d2.anaClass.includes("tone-warn"), `11: D2 overview must be tone-warn (not tone-ok), got ${d2.anaClass}`);
+    assert(d2.retestText.includes("ENGINE_STEP_BUDGET_EXHAUSTED") && d2.retestText.includes("max_steps=1") && d2.auto === "false", "11: D2 step budget & limits");
 
     await loadFx("case_d_obs_budget");
     const d3 = await browser.evaluate(`({ text: document.getElementById("pane-retest").textContent, auto: document.querySelector(".retest-card")?.dataset.autoTestable })`);
-    assert(d3.text.includes("OBSERVATION_BUDGET_EXHAUSTED") && d3.auto === "false", "11: D3 obs budget");
-    mark("11_retry_forbidden_and_budgets");
+    assert(d3.text.includes("OBSERVATION_BUDGET_EXHAUSTED") && d3.text.includes("max_observations=2") && d3.auto === "false", "11: D3 obs budget & limits");
+    mark("11_retry_forbidden_and_budgets", "D1/D2(incomplete=warn)/D3 PASS");
 
     // 13 & 15. case_c_tampered -> Verify -> v2 -> v1, EVENT_MODIFIED, OUTCOME_CHANGED, MATCH + Screenshot 3
     await loadFx("case_c_tampered");
@@ -269,9 +315,12 @@ async function main() {
         st13.includes("OUTCOME_CHANGED") &&
         st13.includes("CHANGED_OR_MISMATCH") &&
         st13.includes("MATCH") &&
+        st13.includes("obs #2") &&
+        st13.includes("passed → failed") &&
+        !st13.includes("undefined") &&
         st13.includes("v2") &&
         st13.includes("v1"),
-      "13: case_c_tampered comparison complete"
+      "13: case_c_tampered comparison complete (no undefined)"
     );
     if (captureScreenshots) {
       await browser.screenshot(path.join(repoRoot, "docs", "screenshots", "seal-comparison.png"));

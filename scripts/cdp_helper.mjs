@@ -174,10 +174,15 @@ export async function launchBrowser() {
   }
 
   async function screenshot(filePath) {
+    const metrics = await send("Page.getLayoutMetrics");
+    const content = metrics.cssContentSize || metrics.contentSize || { width: 1440, height: 1000 };
+    const width = Math.ceil(content.width);
+    const height = Math.ceil(content.height);
     const { data } = await send("Page.captureScreenshot", {
       format: "png",
       fromSurface: true,
       captureBeyondViewport: true,
+      clip: { x: 0, y: 0, width, height, scale: 1 },
     });
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     fs.writeFileSync(filePath, Buffer.from(data, "base64"));

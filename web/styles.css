@@ -710,6 +710,21 @@ button:disabled {
   word-break: break-word;
 }
 
+details.raw-explain {
+  margin-top: 3px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+details.raw-explain > summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.witness-card.is-primary-witness {
+  border-left: 4px solid var(--err);
+}
+
 .reason-list {
   display: flex;
   flex-direction: column;

@@ -138,19 +138,42 @@ export function renderOverviewCards(container, ctx) {
 
   const ana = analyzeRes && analyzeRes.ok ? analyzeRes.result : null;
   const conf = ana ? ana.conflicts : null;
+  let anaTitle = "暂无";
+  let anaSub = "基于 Wasm 实时分析";
+  let anaTone = "tone-neutral";
+  if (ana) {
+    if (ana.incomplete) {
+      const reasonPart = ana.step_budget_exhausted
+        ? "步数预算耗尽"
+        : conf.witness_scan_incomplete
+        ? "冲突扫描受限"
+        : conf.count_overflowed
+        ? "计数溢出保护"
+        : "受限中止";
+      anaTitle = conf.has_conflict
+        ? `分析未完成（${reasonPart} · 已发现 ${conf.total_observation_pairs} 对冲突）`
+        : `分析未完成（${reasonPart}）`;
+      anaSub = `${ana.monotone_feasible ? "已知观察与单调假设兼容" : "存在单调冲突"} · incomplete=true · exit_code=${analyzeRes.exit_code} · 复测建议 ${ana.suggestions.length} 条`;
+      anaTone = conf.has_conflict ? "tone-err" : "tone-warn";
+    } else if (conf.has_conflict) {
+      anaTitle = `发现 ${conf.total_observation_pairs} 对冲突观察`;
+      anaSub = `同提交 ${conf.same_commit_observation_pairs} 对 · 跨提交 ${conf.cross_commit_observation_pairs} 对 · 复测建议 ${ana.suggestions.length} 条`;
+      anaTone = "tone-err";
+    } else if (ana.observation_budget_exhausted) {
+      anaTitle = "已知观察与单调假设兼容（观察预算耗尽）";
+      anaSub = `observation_budget_exhausted=true · 复测建议 ${ana.suggestions.length} 条`;
+      anaTone = "tone-warn";
+    } else {
+      anaTitle = "当前观察与单调假设兼容";
+      anaSub = `同提交 0 对 · 跨提交 0 对 · 复测建议 ${ana.suggestions.length} 条`;
+      anaTone = "tone-ok";
+    }
+  }
   cards.push({
-    title: "冲突与非单调状态",
-    value: !ana
-      ? "暂无"
-      : conf.has_conflict
-      ? `发现 ${conf.total_observation_pairs} 对冲突观察`
-      : ana.monotone_feasible
-      ? "当前观察与单调假设兼容"
-      : "未完成分析",
-    sub: ana
-      ? `同提交 ${conf.same_commit_observation_pairs} 对 · 跨提交 ${conf.cross_commit_observation_pairs} 对 · 复测建议 ${ana.suggestions.length} 条`
-      : "基于 Wasm 实时分析",
-    tone: !ana ? "tone-neutral" : conf.has_conflict ? "tone-err" : "tone-ok",
+    title: "冲突与分析状态",
+    value: anaTitle,
+    sub: anaSub,
+    tone: anaTone,
   });
 
   const ver = verifyRes && verifyRes.ok ? verifyRes.result : null;
@@ -377,7 +400,15 @@ export function renderCommitInspector(container, ctx) {
 
     for (const ev of commitEvents) renderObsRow(ev, false);
     if (extraObs.length > 0) {
-      obsSection.appendChild(el("div", "sub-divider", "当前高亮冲突对的另一端观察记录："));
+      const dividerText =
+        ctx.highlightSource === "witness"
+          ? "关联冲突观察（另一端记录）："
+          : ctx.highlightSource === "transition"
+          ? "区间另一端的观察记录："
+          : ctx.highlightSource === "suggestion"
+          ? "复测建议关联的观察记录："
+          : "相关观察记录：";
+      obsSection.appendChild(el("div", "sub-divider", dividerText));
       for (const ev of extraObs) renderObsRow(ev, true);
     }
   }
@@ -423,45 +454,84 @@ export function renderConflictsPanel(container, ctx, callbacks) {
     container.appendChild(clearBtn);
   }
 
-  const allWitnesses = [];
-  if (c.primary_witness) {
-    allWitnesses.push({ tag: "主冲突证据（最小基数 2）", w: c.primary_witness, key: "primary" });
+  // Deduplicate witness pairs so primary_witness is never shown twice
+  const witnessKeyOf = (w) =>
+    `${w.kind}|${w.failed.obs_id}|${w.passed.obs_id}|${w.failed.commit_index}|${w.passed.commit_index}`;
+  const primarySig = c.primary_witness ? witnessKeyOf(c.primary_witness) : null;
+  const seenSigs = new Set();
+  const uniqueWitnesses = [];
+
+  const addWitness = (w, isPrimary) => {
+    const sig = witnessKeyOf(w);
+    if (seenSigs.has(sig)) return;
+    seenSigs.add(sig);
+    uniqueWitnesses.push({
+      w,
+      isPrimary,
+      key: isPrimary ? "primary" : `w-${uniqueWitnesses.length}`,
+    });
+  };
+
+  if (c.primary_witness) addWitness(c.primary_witness, true);
+  for (const w of c.same_commit_witnesses || []) {
+    addWitness(w, primarySig !== null && witnessKeyOf(w) === primarySig);
   }
-  for (let i = 0; i < c.same_commit_witnesses.length; i++) {
-    allWitnesses.push({ tag: `同提交冲突 #${i + 1}`, w: c.same_commit_witnesses[i], key: `same-${i}` });
-  }
-  for (let i = 0; i < c.cross_commit_witnesses.length; i++) {
-    allWitnesses.push({ tag: `跨提交逆序 #${i + 1}`, w: c.cross_commit_witnesses[i], key: `cross-${i}` });
+  for (const w of c.cross_commit_witnesses || []) {
+    addWitness(w, primarySig !== null && witnessKeyOf(w) === primarySig);
   }
 
   const list = el("div", "witness-list");
-  for (const item of allWitnesses) {
+  uniqueWitnesses.forEach((item, idx) => {
     const w = item.w;
     const isActive = ctx.activeWitnessKey === item.key;
     const card = document.createElement("button");
     card.type = "button";
-    card.className = `witness-card ${isActive ? "is-active" : ""}`;
+    card.className = `witness-card ${isActive ? "is-active" : ""} ${item.isPrimary ? "is-primary-witness" : ""}`;
     card.dataset.witnessKey = item.key;
     card.dataset.witnessKind = w.kind;
+    card.dataset.isPrimary = item.isPrimary ? "true" : "false";
     card.dataset.failedObsId = String(w.failed.obs_id);
     card.dataset.passedObsId = String(w.passed.obs_id);
 
     const hdr = el("div", "wc-head");
-    hdr.appendChild(el("span", "pill st-mixed", item.tag));
-    hdr.appendChild(el("span", "muted-mono", `${w.kind} · cardinality=${w.minimal_cardinality} · dist=${w.commit_distance}`));
+    if (item.isPrimary) {
+      hdr.appendChild(el("span", "pill st-bad", "主冲突证据"));
+    }
+    const kindLabel =
+      w.kind === "SAME_COMMIT_CONFLICT" ? "同提交冲突" : "跨提交逆序";
+    hdr.appendChild(el("span", "pill st-mixed", `${kindLabel} #${idx + 1}`));
+    hdr.appendChild(
+      el(
+        "span",
+        "muted-mono",
+        `${w.kind} · 最小基数 ${w.minimal_cardinality} · 提交距离 ${w.commit_distance}`
+      )
+    );
     card.appendChild(hdr);
 
     const pair = el(
       "div",
       "wc-pair",
-      `Failed #${w.failed.obs_id} @ ${w.failed.commit_id} (index ${w.failed.commit_index}, event ${w.failed.event_pos})  vs  Passed #${w.passed.obs_id} @ ${w.passed.commit_id} (index ${w.passed.commit_index}, event ${w.passed.event_pos})`
+      `Failed obs #${w.failed.obs_id} @ ${w.failed.commit_id} (提交 #${w.failed.commit_index}, 事件 ${w.failed.event_pos})  vs  Passed obs #${w.passed.obs_id} @ ${w.passed.commit_id} (提交 #${w.passed.commit_index}, 事件 ${w.passed.event_pos})`
     );
     card.appendChild(pair);
-    card.appendChild(el("div", "wc-why", w.explanation));
+
+    const zhSummary =
+      w.kind === "SAME_COMMIT_CONFLICT"
+        ? `提交 ${w.failed.commit_id} 同时存在有效失败观察 #${w.failed.obs_id} 与通过观察 #${w.passed.obs_id}，无法满足单一单调边界。`
+        : `较早提交 ${w.failed.commit_id} 的失败观察 #${w.failed.obs_id} 与较晚提交 ${w.passed.commit_id} 的通过观察 #${w.passed.obs_id} 构成逆序，无法满足单调回归假设。`;
+    card.appendChild(el("div", "wc-why", zhSummary));
+
+    const det = document.createElement("details");
+    det.className = "raw-explain";
+    det.addEventListener("click", (e) => e.stopPropagation());
+    det.appendChild(el("summary", "", "原始引擎说明"));
+    det.appendChild(el("div", "mono-small", w.explanation));
+    card.appendChild(det);
 
     card.addEventListener("click", () => callbacks.onSelectWitness(item.key, w));
     list.appendChild(card);
-  }
+  });
   container.appendChild(list);
 }
 
@@ -537,6 +607,17 @@ export function renderRetestPanel(container, ctx, callbacks) {
     return;
   }
 
+  const insp = ctx.inspectRes && ctx.inspectRes.ok ? ctx.inspectRes.result : null;
+  if (insp) {
+    container.appendChild(
+      el(
+        "div",
+        "meta-line",
+        `会话限制配置：attempt_limit=${insp.attempt_limit} · max_observations=${insp.max_observations}（已记录 ${insp.active_observations + insp.retracted_observations} 条，含撤回 ${insp.retracted_observations} 条）· max_steps=${insp.max_steps}`
+      )
+    );
+  }
+
   const budgetFlags = [];
   if (ret.observation_budget_exhausted) budgetFlags.push("观察预算已耗尽（OBSERVATION_BUDGET_EXHAUSTED）");
   if (ret.step_budget_exhausted) budgetFlags.push("步数预算已耗尽（ENGINE_STEP_BUDGET_EXHAUSTED）");
@@ -597,7 +678,13 @@ export function renderRetestPanel(container, ctx, callbacks) {
       reasonWrap.appendChild(el("div", "reason-item", `${zh}[${rc}]`));
     }
     card.appendChild(reasonWrap);
-    card.appendChild(el("div", "wc-why", s.explanation));
+
+    const det = document.createElement("details");
+    det.className = "raw-explain";
+    det.addEventListener("click", (e) => e.stopPropagation());
+    det.appendChild(el("summary", "", "原始引擎说明"));
+    det.appendChild(el("div", "mono-small", s.explanation));
+    card.appendChild(det);
 
     card.addEventListener("click", () => callbacks.onSelectSuggestion(s));
     list.appendChild(card);
@@ -746,12 +833,26 @@ export function renderSealComparisonPanel(container, ctx) {
       tr.dataset.diffKind = d.kind;
       tr.appendChild(el("td", "mono-strong", d.kind));
       tr.appendChild(el("td", "muted-mono", d.section));
+      const obsId = d.baseline_obs_id ?? d.current_obs_id;
+      const evPos = d.baseline_event_pos ?? d.current_event_pos;
       const obsPos =
-        d.old_obs_id !== null || d.new_obs_id !== null
-          ? `obs #${d.old_obs_id ?? d.new_obs_id} (ev ${d.old_event_pos ?? d.new_event_pos ?? "-"})`
+        obsId !== null && obsId !== undefined
+          ? `obs #${obsId}${evPos !== null && evPos !== undefined ? ` (ev ${evPos})` : ""}`
+          : evPos !== null && evPos !== undefined
+          ? `ev ${evPos}`
           : "-";
       tr.appendChild(el("td", "muted-mono", obsPos));
-      tr.appendChild(el("td", "mono-small", d.old_commit_id || d.new_commit_id || "-"));
+      const commitLabel = d.baseline_commit || d.current_commit || "-";
+      const commitIdx = d.baseline_commit_index ?? d.current_commit_index;
+      tr.appendChild(
+        el(
+          "td",
+          "mono-small",
+          commitIdx !== null && commitIdx !== undefined
+            ? `${commitLabel} (#${commitIdx})`
+            : commitLabel
+        )
+      );
       const changeStr = d.field
         ? `${d.field}: ${d.old_value ?? "null"} → ${d.new_value ?? "null"}`
         : "-";
