@@ -145,7 +145,8 @@ let analysis = @analysis.analyze_session(s)
 // 3. 确定性规范封存与核验
 let manifest = @seal.create_seal(s).unwrap()
 let encoded = @seal.encode_manifest_bytes(manifest)
-let report = @seal.verify_session(encoded, s, expected_sha256=Some(manifest.digests.seal_sha256))
+let decoded = @seal.decode_manifest_bytes(encoded).unwrap()
+let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.digests.seal_sha256))
 ```
 
 > 历史公开版本 `0.1.0` 已发布于 Mooncakes；`0.2.0` 当前为本地发布候选，正式注册表安装命令待 `0.2.0` 发布后再启用。
