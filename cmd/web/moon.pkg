@@ -1,0 +1,13 @@
+import {
+  "WENwenZU/faulttrail/bridge",
+  "WENwenZU/faulttrail/seal",
+  "moonbitlang/core/encoding/utf8",
+}
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: { "wasm": { "export-memory-name": "memory" } },
+)
+
+supported_targets = "wasm"

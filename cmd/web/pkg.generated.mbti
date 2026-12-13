@@ -1,0 +1,67 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "WENwenZU/faulttrail/cmd/web"
+
+// Values
+pub fn ft_abi_version() -> Int32
+
+pub fn ft_begin_expected(Int32) -> Int32
+
+pub fn ft_begin_manifest(Int32) -> Int32
+
+pub fn ft_begin_session(Int32) -> Int32
+
+pub fn ft_op_analyze() -> Int32
+
+pub fn ft_op_export_analysis_json_raw() -> Int32
+
+pub fn ft_op_export_analysis_markdown_raw() -> Int32
+
+pub fn ft_op_export_next_raw() -> Int32
+
+pub fn ft_op_export_retest_json_raw() -> Int32
+
+pub fn ft_op_export_seal_raw() -> Int32
+
+pub fn ft_op_export_verify_json_raw() -> Int32
+
+pub fn ft_op_info() -> Int32
+
+pub fn ft_op_inspect() -> Int32
+
+pub fn ft_op_next() -> Int32
+
+pub fn ft_op_retest() -> Int32
+
+pub fn ft_op_seal() -> Int32
+
+pub fn ft_op_verify() -> Int32
+
+pub fn ft_out_byte(Int32) -> Int32
+
+pub fn ft_out_exit_code() -> Int32
+
+pub fn ft_out_len() -> Int32
+
+pub fn ft_out_ok() -> Int32
+
+pub fn ft_out_u32(Int32) -> Int32
+
+pub fn ft_push_expected_byte(Int32) -> Unit
+
+pub fn ft_push_manifest_byte(Int32) -> Unit
+
+pub fn ft_push_manifest_u32(Int32) -> Unit
+
+pub fn ft_push_session_byte(Int32) -> Unit
+
+pub fn ft_push_session_u32(Int32) -> Unit
+
+pub fn ft_reset_buffers() -> Unit
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

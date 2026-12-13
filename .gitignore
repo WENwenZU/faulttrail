@@ -7,4 +7,7 @@ _tmp_store_test/
 examples/git_import/out/
 # Local investigations and interrupted writes are not release assets.
 *.session
+!web/fixtures/*.session
 *.tmp.*
+web/dist/
+_tmp_web_verify/

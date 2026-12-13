@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FaultTrail — Browser Wasm Engine Verification Console (Phase 4A)</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>FaultTrail Browser Wasm Engine</h1>
+      <div class="subtitle">Phase 4A Verification Console — Local-Only MoonBit Wasm Computation (Zero Server Upload)</div>
+    </div>
+    <span id="engine-badge" class="badge warn">INITIALIZING</span>
+  </header>
+
+  <main>
+    <section class="card" aria-label="Engine Status">
+      <h2>1. MoonBit Wasm Engine &amp; Build Info</h2>
+      <div class="row">
+        <button id="btn-reinit" type="button">Re-initialize Wasm</button>
+        <button id="btn-reset" type="button">Reset Inputs &amp; Results</button>
+        <span id="engine-summary" class="note">Loading ./faulttrail.wasm...</span>
+      </div>
+      <div id="engine-info" class="kv-grid"></div>
+    </section>
+
+    <section class="card" aria-label="Input Selection">
+      <h2>2. Synthetic Fixtures or Local Files (Raw Bytes Only)</h2>
+      <div class="row">
+        <label for="fixture-select">Synthetic Demo Fixture:</label>
+        <select id="fixture-select">
+          <option value="">-- Select a synthetic fixture --</option>
+        </select>
+        <button id="btn-load-fixture" type="button" class="primary">Load Fixture</button>
+      </div>
+      <div id="fixture-desc" class="note"></div>
+
+      <div class="row" style="margin-top: 10px;">
+        <label for="file-session">Local Session (.session):</label>
+        <input id="file-session" type="file" />
+        <span id="session-file-status" class="note">No session loaded</span>
+      </div>
+      <div class="row">
+        <label for="file-manifest">Local Seal Manifest (.json):</label>
+        <input id="file-manifest" type="file" />
+        <span id="manifest-file-status" class="note">No seal manifest loaded</span>
+      </div>
+      <div class="row">
+        <label for="input-expected-sha">Expected SHA-256 (independent anchor, optional):</label>
+        <input
+          id="input-expected-sha"
+          type="text"
+          placeholder="64 lowercase/uppercase hex characters (never auto-filled from manifest)"
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </div>
+    </section>
+
+    <section class="card" aria-label="Operations">
+      <h2>3. Wasm Engine Operations &amp; Downloads</h2>
+      <div class="row">
+        <button id="btn-inspect" type="button">Inspect</button>
+        <button id="btn-next" type="button">Next (Locate)</button>
+        <button id="btn-analyze" type="button">Analyze</button>
+        <button id="btn-retest" type="button">Retest Suggestions</button>
+        <button id="btn-seal" type="button">Seal</button>
+        <button id="btn-verify" type="button" class="primary">Verify Seal</button>
+        <button id="btn-run-all" type="button">Run Full Suite</button>
+      </div>
+      <div class="row">
+        <button id="dl-session" type="button" disabled>Download Original Session</button>
+        <button id="dl-seal" type="button" disabled>Download Seal JSON</button>
+        <button id="dl-analysis-json" type="button" disabled>Download Analysis JSON</button>
+        <button id="dl-analysis-md" type="button" disabled>Download Analysis Markdown</button>
+        <button id="dl-verify-json" type="button" disabled>Download Verify JSON</button>
+      </div>
+      <div id="error-box" class="error-box" role="alert"></div>
+    </section>
+
+    <section class="card" aria-label="Structured Summary">
+      <h2>4. Structured Summary (Three Trust Layers &amp; Business State)</h2>
+      <div id="summary-grid" class="kv-grid"></div>
+    </section>
+
+    <section class="card" aria-label="Raw Output">
+      <h2>5. Raw Structured Result (MoonBit Wasm Output)</h2>
+      <pre id="raw-output">No operation executed yet.</pre>
+    </section>
+
+    <section class="card" aria-label="Markdown Preview">
+      <h2>6. Analysis Markdown Preview (Plain Text)</h2>
+      <pre id="markdown-output">Run Analyze to generate Markdown report.</pre>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
