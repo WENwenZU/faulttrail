@@ -5,27 +5,46 @@
 /// the repository or the session file lives.
 
 ///|
-/// Escape a dynamic string for safe literal rendering in Markdown tables and
-/// paragraphs.
+/// Encode a user-controlled identifier for safe literal rendering in Markdown
+/// tables and paragraphs.
 ///
-/// Preserves ordinary identifiers (such as `v0` or hex hashes) unchanged while
-/// preventing underscores, pipes, backslashes, backticks, emphasis, Markdown
-/// links, autolinks, character entities and HTML tags from altering the rendered
-/// text or table structure.
+/// ASCII alphanumerics (`0-9`, `A-Z`, `a-z`) and `-` pass through verbatim so
+/// Git hashes and ordinary labels (`v0`, `release-1`) stay readable. Every
+/// other ASCII punctuation character is encoded uniformly as its decimal HTML
+/// numeric character reference (`&#<code>;`), preventing CommonMark, GFM and
+/// Markdig extensions (`==mark==`, `^sup^`, `++ins++`, `_em_`, `www.` / URL
+/// autolinks, HTML tags, character entities, table pipes, backticks, etc.)
+/// from altering the rendered text or table structure.
 fn md_escape(text : String) -> String {
+  let out = StringBuilder::StringBuilder()
+  for ch in text {
+    let code = ch.to_int()
+    let is_alnum = (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122)
+    if is_alnum || code == 45 {
+      out.write_char(ch)
+    } else if ch == '\r' || ch == '\n' {
+      out.write_char(' ')
+    } else if code >= 33 && code <= 126 {
+      out.write_string("&#\{code};")
+    } else {
+      out.write_char(ch)
+    }
+  }
+  out.to_string()
+}
+
+///|
+/// Escape engine-generated table/diagnostic prose so it cannot break table
+/// structure or inject HTML while keeping punctuation such as `(s);` readable.
+fn md_escape_prose(text : String) -> String {
   let out = StringBuilder::StringBuilder()
   for ch in text {
     match ch {
       '\\' => out.write_string("\\\\")
       '|' => out.write_string("\\|")
       '`' => out.write_string("\\`")
-      '_' => out.write_string("\\_")
-      '*' => out.write_string("\\*")
-      '~' => out.write_string("\\~")
-      '[' => out.write_string("\\[")
-      ']' => out.write_string("\\]")
-      ':' => out.write_string("\\:")
-      '@' => out.write_string("\\@")
       '&' => out.write_string("&amp;")
       '<' => out.write_string("&lt;")
       '>' => out.write_string("&gt;")
@@ -112,7 +131,7 @@ fn render_report(file : @sessionfile.SessionFile) -> String {
       )
       for note in report.blocked {
         out.write_string(
-          "| \{md_escape(note.commit_id)} | \{note.index} | \{md_escape(note.reason)} |\n",
+          "| \{md_escape(note.commit_id)} | \{note.index} | \{md_escape_prose(note.reason)} |\n",
         )
       }
     }
@@ -138,7 +157,8 @@ fn render_report(file : @sessionfile.SessionFile) -> String {
       out.write_string(
         "ok: \{replayed.events().length()} events replay to the same state (\{outcome_name(replayed.outcome())})\n",
       )
-    Err(error) => out.write_string("failed: \{md_escape(error.message())}\n")
+    Err(error) =>
+      out.write_string("failed: \{md_escape_prose(error.message())}\n")
   }
   out.to_string()
 }
