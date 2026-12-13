@@ -15,6 +15,8 @@ pub const DIGEST_ALGORITHM : String = "sha256"
 
 pub const MAX_MANIFEST_BYTES : Int32 = 8388608
 
+pub const PROVENANCE_BOUNDARY : String = "Integrity checks verify consistency between recorded evidence, sealed digests, and replayed engine outcomes. SHA-256 cannot prove that probes actually executed or identify who created the records; keep the expected seal SHA-256 in an independent trusted location to detect joint replacement of both session and seal."
+
 pub const SEAL_FORMAT : String = "faulttrail-seal"
 
 pub const SEAL_FORMAT_VERSION : Int32 = 1
@@ -53,6 +55,8 @@ pub fn normalize_expected_sha256(String) -> Result[String, String]
 
 pub fn probe_token(@engine.Probe) -> String
 
+pub fn replay_manifest_baseline(SealManifest) -> Result[@session.Session, String]
+
 pub fn sealed_outcome_from_session(@session.Session) -> SealedOutcome
 
 pub fn sealed_outcome_summary(SealedOutcome) -> String
@@ -63,9 +67,74 @@ pub fn sha256_utf8(String) -> String
 
 pub fn utf8_bytes(String) -> Bytes
 
+pub fn verify_raw(Bytes, String, expected_sha256? : String?) -> VerifyReport
+
+pub fn verify_report_json(VerifyReport) -> String
+
+pub fn verify_session(SealManifest, @session.Session, expected_sha256? : String?) -> VerifyReport
+
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum AnchorStatus {
+  Match
+  Mismatch
+  NotProvided
+}
+pub fn AnchorStatus::code(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DiffEntry {
+  kind : DiffKind
+  section : String
+  baseline_event_pos : Int32?
+  current_event_pos : Int32?
+  baseline_obs_id : Int32?
+  current_obs_id : Int32?
+  baseline_commit : String?
+  baseline_commit_index : Int32?
+  current_commit : String?
+  current_commit_index : Int32?
+  field : String?
+  old_value : String?
+  new_value : String?
+  detail : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DiffKind {
+  SequenceChanged
+  RulesChanged
+  EventModified
+  EventAdded
+  EventRemoved
+  EventReordered
+  RetractionChanged
+  OutcomeChanged
+  ManifestInvalid
+  ManifestDigestMismatch
+  SessionInvalid
+  UnsupportedVersion
+  UnsupportedAlgorithm
+}
+pub fn DiffKind::code(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct IntegrityLayer {
+  manifest_valid : Bool
+  sequence_digest_ok : Bool?
+  rules_digest_ok : Bool?
+  events_digest_ok : Bool?
+  outcome_digest_ok : Bool?
+  seal_digest_ok : Bool?
+  expected_anchor : AnchorStatus
+  session_valid : Bool
+  session_matches_seal : Bool?
+  manifest_seal_sha256 : String?
+  recomputed_seal_sha256 : String?
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum ManifestError {
   TooLarge(Int32, Int32)
@@ -89,6 +158,16 @@ pub(all) enum ManifestError {
 }
 pub fn ManifestError::is_unsupported(Self) -> Bool
 pub fn ManifestError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ReplayLayer {
+  sealed_outcome : SealedOutcome?
+  baseline_replayed_outcome : SealedOutcome?
+  baseline_replay_consistent : Bool?
+  baseline_trusted : Bool
+  current_outcome : SealedOutcome?
+  outcome_changed : Bool?
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct SealDigests {
@@ -187,6 +266,25 @@ pub(all) struct SealedOutcome {
   insufficient : SealedInsufficient?
   budget : SealedBudget?
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct VerifyReport {
+  status : VerifyStatus
+  integrity : IntegrityLayer
+  replay : ReplayLayer
+  provenance : String
+  diffs : Array[DiffEntry]
+  diff_truncated : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum VerifyStatus {
+  Verified
+  ChangedOrMismatch
+  InvalidInput
+  UnsupportedOrIncomplete
+}
+pub fn VerifyStatus::code(Self) -> String
 
 // Type aliases
 
