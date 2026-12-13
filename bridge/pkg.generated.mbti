@@ -1,0 +1,84 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "WENwenZU/faulttrail/bridge"
+
+import {
+  "WENwenZU/faulttrail/engine",
+  "WENwenZU/faulttrail/seal",
+}
+
+// Values
+pub const BRIDGE_SCHEMA_VERSION : Int32 = 1
+
+pub const BRIDGE_VERSION : String = "faulttrail-browser-v1"
+
+pub const EXIT_AMBIGUOUS : Int32 = 4
+
+pub const EXIT_BUDGET : Int32 = 6
+
+pub const EXIT_CONFLICT : Int32 = 5
+
+pub const EXIT_INPUT : Int32 = 1
+
+pub const EXIT_INSUFFICIENT : Int32 = 3
+
+pub const EXIT_MISMATCH : Int32 = 7
+
+pub const EXIT_OK : Int32 = 0
+
+pub const EXIT_UNSUPPORTED : Int32 = 8
+
+pub const EXIT_USAGE : Int32 = 2
+
+pub const MAX_MANIFEST_BYTES : Int32 = 8388608
+
+pub const MAX_SESSION_BYTES : Int32 = 4194304
+
+pub fn analyze_json(Bytes) -> String
+
+pub fn bridge_info_json() -> String
+
+pub fn export_analysis_json_raw(Bytes) -> RawExportResult
+
+pub fn export_analysis_markdown_raw(Bytes) -> RawExportResult
+
+pub fn export_next_raw(Bytes) -> RawExportResult
+
+pub fn export_retest_json_raw(Bytes) -> RawExportResult
+
+pub fn export_seal_manifest_raw(Bytes) -> RawExportResult
+
+pub fn export_verify_json_raw(Bytes, Bytes, String) -> RawExportResult
+
+pub fn inspect_session_json(Bytes) -> String
+
+pub fn json_escape(String) -> String
+
+pub fn json_quoted(String) -> String
+
+pub fn next_json(Bytes) -> String
+
+pub fn outcome_exit_code(@engine.Outcome) -> Int32
+
+pub fn outcome_json(@engine.Outcome) -> String
+
+pub fn retest_json(Bytes) -> String
+
+pub fn seal_json(Bytes) -> String
+
+pub fn verify_json(Bytes, Bytes, String) -> String
+
+pub fn verify_status_exit_code(@seal.VerifyStatus) -> Int32
+
+// Errors
+
+// Types and methods
+pub struct RawExportResult {
+  ok : Bool
+  exit_code : Int32
+  payload : Bytes
+  error_envelope : String
+}
+
+// Type aliases
+
+// Traits

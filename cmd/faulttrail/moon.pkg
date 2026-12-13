@@ -1,5 +1,6 @@
 import {
   "WENwenZU/faulttrail/analysis",
+  "WENwenZU/faulttrail/bridge",
   "WENwenZU/faulttrail/engine",
   "WENwenZU/faulttrail/gitio",
   "WENwenZU/faulttrail/seal",
