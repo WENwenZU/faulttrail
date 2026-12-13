@@ -1,0 +1,41 @@
+{
+  "format": "faulttrail-seal",
+  "format_version": 1,
+  "canonical_version": 1,
+  "digest_algorithm": "sha256",
+  "session_format_version": 1,
+  "sequence": {
+    "commit_count": 5,
+    "fnv1a64_digest": "128239e823ac89fc",
+    "commits": ["v0", "v1", "v2", "v3", "v4"]
+  },
+  "rules": {
+    "semantic_version": 1,
+    "attempt_limit": 1,
+    "max_observations": 10000,
+    "max_steps": 1000000
+  },
+  "events": {
+    "event_count": 6,
+    "items": [
+      {"seq":0,"type":"recorded","id":0,"index":0,"commit":"v0","probe":"passed","attempt":1,"may_retry":false},
+      {"seq":1,"type":"recorded","id":1,"index":1,"commit":"v1","probe":"failed","attempt":1,"may_retry":false},
+      {"seq":2,"type":"recorded","id":2,"index":1,"commit":"v1","probe":"passed","attempt":2,"may_retry":false},
+      {"seq":3,"type":"recorded","id":3,"index":2,"commit":"v2","probe":"failed","attempt":1,"may_retry":false},
+      {"seq":4,"type":"recorded","id":4,"index":3,"commit":"v3","probe":"passed","attempt":1,"may_retry":false},
+      {"seq":5,"type":"recorded","id":5,"index":4,"commit":"v4","probe":"failed","attempt":1,"may_retry":false}
+    ]
+  },
+  "outcome": {"outcome":"conflict","candidates":null,"located":null,"next":null,"blocked":[],"conflict":{"good":{"observation":4,"index":3,"commit":"v3"},"bad":{"observation":1,"index":1,"commit":"v1"}},"insufficient":null,"budget":null},
+  "digests": {
+    "sequence_sha256": "5cf937eeb09a930d1409f3f755005da13c9183a228819c67da79f23ca9a141e6",
+    "rules_sha256": "f032a1278b59a169990fad6581c2aed838dc42c8bd4610fb559002ca5c54fd77",
+    "events_sha256": "138eaecb9a2ebb35d870df0ef911ed30747715f23605ed45cb8b4f676519803b",
+    "outcome_sha256": "5d2533c86cf291b20779928379a340ad941f3caf7d5935361871e86523bcc746",
+    "seal_sha256": "d6a41ab6d3f12090915dd4bf27d55acc7ba63ccb1489de7c78495c85e79b1ab9"
+  },
+  "metadata": {
+    "session_revision": 7,
+    "raw_session_sha256": "d2f4cb32d503c063c8d327308d756643eb9c1652c1d33a466185bf5d95db9b8a"
+  }
+}

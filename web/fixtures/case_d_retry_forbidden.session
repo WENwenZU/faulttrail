@@ -1,0 +1,15 @@
+faulttrail-session 1
+semantic 1
+revision 4
+attempt-limit 3
+limits 10000 1000000
+sequence 3
+commit v0
+commit v1
+commit v2
+digest f9ca637c6b49538b
+events 3
+record 0 0 passed 1 0
+record 1 1 timed-out 1 0
+record 2 2 failed 1 0
+end

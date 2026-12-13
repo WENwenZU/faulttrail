@@ -302,6 +302,42 @@ let resumed = @session.Session::restore(snapshot, sequence).unwrap()
 非单调回归识别、CI 发布链。first-parent 下的结果可能落在合并提交上，它不等于
 分支内部最初引入问题的提交。
 
+## 浏览器 Wasm 引擎与数据桥接（Phase 4A）
+
+FaultTrail 提供纯本地运行的 MoonBit Wasm 浏览器计算引擎与薄 JS 桥接层，所有会话解析、回归定位、冲突分析、复测建议、规范封存（SHA-256）与篡改核验均由编译后的 `.wasm` 模块在浏览器内存中直接执行，不上传任何用户文件，不包含 JS 业务兜底实现。
+
+### 架构与目录
+
+- `bridge/`：纯 MoonBit 浏览器/CLI 共享协议与操作适配层（支持 JS/Wasm 双端单元测试，与 `cmd/faulttrail` 共享 `outcome_json` 序列化与退出码映射）。
+- `cmd/web/`：MoonBit `--target wasm` 外部库入口（`pkgtype(kind: "foreign_library")`），导出 `memory` 与 28 个有界字节暂存/操作函数（零外部导入）。
+- `web/`：原生 HTML/CSS/ES Modules 最小功能验证页与薄桥接（`bridge.js`、`app.js`、`index.html`、`styles.css`）及 CLI 生成的合成演示夹具（`web/fixtures/`）。
+- `scripts/`：静态构建（`build_web.mjs`）、回环静态服务（`serve_web.mjs`）、真实浏览器 Wasm 与 Node.js CLI 一致性验证（`wasm_cli_parity.mjs`）以及真实浏览器回归（`browser_regression.mjs`）。
+
+### 构建、运行与验证命令
+
+前提条件：已安装 MoonBit RC2 工具链（`moonc v1.0.0-rc2+ca74ebe6d`）、Node.js（>= 22，提供原生 `WebSocket` 与 `fetch`）以及本机 Chrome 或 Edge（可通过 `FAULTTRAIL_BROWSER` 环境变量指定可执行路径）。无需安装任何第三方 npm 依赖。
+
+```bash
+# 1. 构建纯静态目录 web/dist/（生成 faulttrail.wasm 与 build-manifest.json）
+node scripts/build_web.mjs
+
+# 2. 启动本机回环静态服务（同时支持根路径 / 与子路径 /faulttrail/）
+node scripts/serve_web.mjs --port 4173 --base-path /
+node scripts/serve_web.mjs --port 4173 --base-path /faulttrail/
+
+# 3. 真实浏览器 Wasm 与 Node.js CLI 逐项一致性及双向封存互操作验证
+node scripts/wasm_cli_parity.mjs
+
+# 4. 真实浏览器回归（根路径/子路径加载、Wasm 负向验证、30 项非法/边界输入、100 轮连续压测）
+node scripts/browser_regression.mjs
+```
+
+### 浏览器桥接协议与可信边界
+
+- 协议版本：`schema_version = 1`，`bridge_version = "faulttrail-browser-v1"`，保留 CLI 真实退出码 `0..8`（例如合法冲突会话分析返回 `ok=true, exit_code=5`，篡改核验返回 `ok=true, exit_code=7`，原始载荷下载直接输出 Wasm 返回的 UTF-8 字节而不经 JS `JSON.stringify` 重序列化）。
+- 延续 Phase 2 三层可信边界：区分文件完整性、重放结论一致性与证据来源可信性；绝不自动将导入清单内的 `seal_sha256` 充当独立预期摘要（未提供时保持 `expected_anchor=NOT_PROVIDED`）。
+- 合成演示夹具（`web/fixtures/`）全部由真实 CLI 命令构造，涵盖案例 A（单调定位）、案例 B（同提交与跨提交冲突共存）、案例 C（历史证据篡改 `v2 -> v1`）、案例 D1/D2/D3（`may_retry=false`、`max_steps=1`、`max_observations=2`）与案例 E（故障-恢复-再故障）。
+
 ## 作者与 AI 使用
 
 - 项目账号：`WENwenZU`（GitHub 与 Mooncakes）。

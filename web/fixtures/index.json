@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "note": "Synthetic demo fixtures generated via FaultTrail CLI. Expected SHA-256 values are independent demonstration anchors only; all investigation, analysis, sealing, and verification results are computed live by MoonBit Wasm.",
+  "fixtures": [
+    {
+      "id": "case_a_located",
+      "title": "Case A: Monotone Localization (Located v2)",
+      "description": "3 commits (v0..v2), #0 v0 passed, #1 v2 failed, #2 v1 passed -> Located(v2 @ 2), no conflicts.",
+      "session_path": "./fixtures/case_a_located.session",
+      "seal_path": "./fixtures/case_a_located.seal.json",
+      "demo_expected_sha256": "83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090"
+    },
+    {
+      "id": "case_b_conflict",
+      "title": "Case B: Same-Commit & Cross-Commit Conflicts",
+      "description": "5 commits (v0..v4) with v1 mixed (Passed+Failed) plus cross-commit inversions -> 3 conflict pairs, P1 retest v1, sealable & verifiable.",
+      "session_path": "./fixtures/case_b_conflict.session",
+      "seal_path": "./fixtures/case_b_conflict.seal.json",
+      "demo_expected_sha256": "d6a41ab6d3f12090915dd4bf27d55acc7ba63ccb1489de7c78495c85e79b1ab9"
+    },
+    {
+      "id": "case_c_tampered",
+      "title": "Case C: Historical Evidence Tampering (v2 -> v1)",
+      "description": "Modified copy of Case A (#2 v1 changed passed -> failed) verified against Case A's original seal & anchor -> CHANGED_OR_MISMATCH (exit 7), EVENT_MODIFIED + OUTCOME_CHANGED.",
+      "session_path": "./fixtures/case_c_tampered.session",
+      "seal_path": "./fixtures/case_a_located.seal.json",
+      "demo_expected_sha256": "83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090"
+    },
+    {
+      "id": "case_d_retry_forbidden",
+      "title": "Case D1: Retry Forbidden (may_retry=false)",
+      "description": "v0 passed, v1 timed-out (may_retry=false), v2 failed, attempt_limit=3 -> RETRY_FORBIDDEN_BY_OBSERVATION, auto_testable=false.",
+      "session_path": "./fixtures/case_d_retry_forbidden.session",
+      "seal_path": null,
+      "demo_expected_sha256": ""
+    },
+    {
+      "id": "case_d_step_budget",
+      "title": "Case D2: Step Budget Exhausted (max_steps=1)",
+      "description": "v0 passed, v2 failed with max_steps=1 -> engine_outcome=budget, step_budget_exhausted=true, exit 8.",
+      "session_path": "./fixtures/case_d_step_budget.session",
+      "seal_path": null,
+      "demo_expected_sha256": ""
+    },
+    {
+      "id": "case_d_obs_budget",
+      "title": "Case D3: Observation Budget Exhausted (max_observations=2)",
+      "description": "v0 passed, v2 failed with max_observations=2 -> observation_budget_exhausted=true, auto_testable=false.",
+      "session_path": "./fixtures/case_d_obs_budget.session",
+      "seal_path": null,
+      "demo_expected_sha256": ""
+    },
+    {
+      "id": "case_e_non_monotone",
+      "title": "Case E: Failure, Recovery, and Second Failure",
+      "description": "6 commits (v0..v5): P, P, F, F, P, F -> Good->Bad [2,2], Bad->Good [4,4], Good->Bad [5,5], 2 cross-commit conflict pairs.",
+      "session_path": "./fixtures/case_e_non_monotone.session",
+      "seal_path": "./fixtures/case_e_non_monotone.seal.json",
+      "demo_expected_sha256": "26635084377f12cb2643c97aed3dfb21a70fb20a027152aa8616ecdc6ffac9cc"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "format": "faulttrail-seal",
+  "format_version": 1,
+  "canonical_version": 1,
+  "digest_algorithm": "sha256",
+  "session_format_version": 1,
+  "sequence": {
+    "commit_count": 3,
+    "fnv1a64_digest": "f9ca637c6b49538b",
+    "commits": ["v0", "v1", "v2"]
+  },
+  "rules": {
+    "semantic_version": 1,
+    "attempt_limit": 1,
+    "max_observations": 10000,
+    "max_steps": 1000000
+  },
+  "events": {
+    "event_count": 3,
+    "items": [
+      {"seq":0,"type":"recorded","id":0,"index":0,"commit":"v0","probe":"passed","attempt":1,"may_retry":false},
+      {"seq":1,"type":"recorded","id":1,"index":2,"commit":"v2","probe":"failed","attempt":1,"may_retry":false},
+      {"seq":2,"type":"recorded","id":2,"index":1,"commit":"v1","probe":"passed","attempt":1,"may_retry":false}
+    ]
+  },
+  "outcome": {"outcome":"located","candidates":{"lo":2,"hi":2},"located":{"index":2,"commit":"v2"},"next":null,"blocked":[],"conflict":null,"insufficient":null,"budget":null},
+  "digests": {
+    "sequence_sha256": "87958c864a131257280539a622444acd92dae374c30c963eb0f0e1c1d91f3f1d",
+    "rules_sha256": "f032a1278b59a169990fad6581c2aed838dc42c8bd4610fb559002ca5c54fd77",
+    "events_sha256": "25268fc429464833a2e7f72818ced7a13c36cc66bd8b25380f7f94036ea55683",
+    "outcome_sha256": "5268abc28840d48fb80d2a59fdc090697ca9ea78c1dc994acb001125db3de004",
+    "seal_sha256": "83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090"
+  },
+  "metadata": {
+    "session_revision": 4,
+    "raw_session_sha256": "52f53cb4b18994366858ffff883278f12629d75d4c31a879a477e377041ca81c"
+  }
+}

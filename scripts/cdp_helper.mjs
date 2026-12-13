@@ -1,0 +1,210 @@
+// Zero-dependency Chromium/Edge CDP helper using Node.js native WebSocket.
+// Used exclusively by local verification scripts (`wasm_cli_parity.mjs`,
+// `browser_regression.mjs`); never bundled into `web/dist/`.
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+
+export function findBrowserExecutable() {
+  const envPath = process.env.FAULTTRAIL_BROWSER;
+  if (envPath && fs.existsSync(envPath)) return envPath;
+
+  const candidates =
+    process.platform === "win32"
+      ? [
+          "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+          "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+        ]
+      : process.platform === "darwin"
+      ? [
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+          "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ]
+      : [
+          "/usr/bin/google-chrome",
+          "/usr/bin/chromium",
+          "/usr/bin/chromium-browser",
+          "/usr/bin/microsoft-edge",
+        ];
+
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  throw new Error(
+    "No Chromium/Chrome/Edge executable found. Set FAULTTRAIL_BROWSER to override."
+  );
+}
+
+export async function launchBrowser() {
+  const exe = findBrowserExecutable();
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ft-cdp-"));
+
+  const proc = spawn(
+    exe,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${userDataDir}`,
+      "about:blank",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] }
+  );
+
+  const wsUrl = await new Promise((resolve, reject) => {
+    let stderrBuf = "";
+    const timer = setTimeout(() => {
+      reject(new Error(`Timed out waiting for DevTools URL. stderr:\n${stderrBuf}`));
+    }, 15000);
+
+    proc.stderr.on("data", (chunk) => {
+      stderrBuf += chunk.toString("utf8");
+      const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (m) {
+        clearTimeout(timer);
+        resolve(m[1]);
+      }
+    });
+    proc.on("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Browser exited prematurely (${code}). stderr:\n${stderrBuf}`));
+    });
+  });
+
+  const httpBase = wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*$/, "");
+  const versionResp = await fetch(`${httpBase}/json/version`);
+  const versionInfo = await versionResp.json();
+
+  const targetsResp = await fetch(`${httpBase}/json/list`);
+  const targets = await targetsResp.json();
+  const pageTarget = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+  if (!pageTarget) {
+    throw new Error("No page target found in headless browser");
+  }
+
+  const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", () => resolve());
+    ws.addEventListener("error", (e) => reject(e));
+  });
+
+  let nextId = 1;
+  const pending = new Map();
+  const eventListeners = new Map();
+
+  ws.addEventListener("message", (evt) => {
+    const msg = JSON.parse(String(evt.data));
+    if (msg.id !== undefined && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) {
+        reject(new Error(`CDP ${msg.error.code}: ${msg.error.message}`));
+      } else {
+        resolve(msg.result);
+      }
+    } else if (msg.method) {
+      const list = eventListeners.get(msg.method);
+      if (list) {
+        for (const fn of list) fn(msg.params);
+      }
+    }
+  });
+
+  function send(method, params = {}) {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  function on(method, fn) {
+    if (!eventListeners.has(method)) eventListeners.set(method, []);
+    eventListeners.get(method).push(fn);
+  }
+
+  await send("Page.enable");
+  await send("Runtime.enable");
+  await send("Network.enable");
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 980,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+
+  async function navigateAndWait(url) {
+    const loadPromise = new Promise((resolve) => {
+      const handler = () => resolve();
+      on("Page.loadEventFired", handler);
+    });
+    await send("Page.navigate", { url });
+    await loadPromise;
+  }
+
+  async function evaluate(expression) {
+    const res = await send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (res.exceptionDetails) {
+      const desc =
+        res.exceptionDetails.exception?.description ||
+        res.exceptionDetails.text ||
+        "Runtime.evaluate exception";
+      throw new Error(desc);
+    }
+    return res.result ? res.result.value : undefined;
+  }
+
+  async function waitForCondition(expression, timeoutMs = 10000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const ok = await evaluate(expression);
+      if (ok) return true;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`Timed out waiting for condition: ${expression}`);
+  }
+
+  async function screenshot(filePath) {
+    const { data } = await send("Page.captureScreenshot", {
+      format: "png",
+      fromSurface: true,
+      captureBeyondViewport: true,
+    });
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, Buffer.from(data, "base64"));
+  }
+
+  async function close() {
+    try {
+      ws.close();
+    } catch (_) {}
+    try {
+      proc.kill();
+    } catch (_) {}
+    await new Promise((r) => setTimeout(r, 250));
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true });
+    } catch (_) {}
+  }
+
+  return {
+    browserVersion: versionInfo.Browser || "unknown",
+    userAgent: versionInfo["User-Agent"] || "unknown",
+    send,
+    on,
+    navigateAndWait,
+    evaluate,
+    waitForCondition,
+    screenshot,
+    close,
+  };
+}
