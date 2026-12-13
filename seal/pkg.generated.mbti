@@ -1,0 +1,193 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "WENwenZU/faulttrail/seal"
+
+import {
+  "WENwenZU/faulttrail/engine",
+  "WENwenZU/faulttrail/session",
+  "WENwenZU/faulttrail/sessionfile",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const CANONICAL_VERSION : Int32 = 1
+
+pub const DIGEST_ALGORITHM : String = "sha256"
+
+pub const MAX_MANIFEST_BYTES : Int32 = 8388608
+
+pub const SEAL_FORMAT : String = "faulttrail-seal"
+
+pub const SEAL_FORMAT_VERSION : Int32 = 1
+
+pub fn canonical_events_payload(Int32, Array[SealedEvent]) -> String
+
+pub fn canonical_outcome_payload(Int32, SealedOutcome) -> String
+
+pub fn canonical_rules_payload(Int32, SealRules) -> String
+
+pub fn canonical_seal_payload(SealManifest) -> String
+
+pub fn canonical_sequence_payload(Int32, String, Array[String]) -> String
+
+pub fn compute_digests(SealManifest) -> SealDigests
+
+pub fn create_seal(@session.Session, session_revision? : Int32?, raw_session_sha256? : String?) -> Result[SealManifest, ManifestError]
+
+pub fn create_seal_from_session_file(@sessionfile.SessionFile, raw_session_sha256? : String?) -> Result[SealManifest, ManifestError]
+
+pub fn decode_manifest(String) -> Result[SealManifest, ManifestError]
+
+pub fn decode_manifest_bytes(Bytes) -> Result[SealManifest, ManifestError]
+
+pub fn decode_utf8_strict(Bytes) -> Result[String, String]
+
+pub fn encode_manifest(SealManifest) -> String
+
+pub fn encode_manifest_bytes(SealManifest) -> Bytes
+
+pub fn is_valid_sha256_hex(String) -> Bool
+
+pub fn json_escape(String) -> String
+
+pub fn normalize_expected_sha256(String) -> Result[String, String]
+
+pub fn probe_token(@engine.Probe) -> String
+
+pub fn sealed_outcome_from_session(@session.Session) -> SealedOutcome
+
+pub fn sealed_outcome_summary(SealedOutcome) -> String
+
+pub fn sha256_bytes(Bytes) -> String
+
+pub fn sha256_utf8(String) -> String
+
+pub fn utf8_bytes(String) -> Bytes
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum ManifestError {
+  TooLarge(Int32, Int32)
+  InvalidUtf8(String)
+  InvalidJson(String)
+  DuplicateKey(String)
+  MissingField(String)
+  UnknownField(String)
+  WrongType(String, String)
+  InvalidNumber(String)
+  UnsupportedFormat(String)
+  UnsupportedFormatVersion(Int32)
+  UnsupportedCanonicalVersion(Int32)
+  UnsupportedAlgorithm(String)
+  UnsupportedSemanticVersion(Int32)
+  InvalidDigestFormat(String, String)
+  CountMismatch(String, Int32, Int32)
+  InvalidEventReference(Int32, String)
+  InvalidSequence(String)
+  UnsupportedNote(Int32)
+}
+pub fn ManifestError::is_unsupported(Self) -> Bool
+pub fn ManifestError::message(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SealDigests {
+  sequence_sha256 : String
+  rules_sha256 : String
+  events_sha256 : String
+  outcome_sha256 : String
+  seal_sha256 : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SealManifest {
+  format : String
+  format_version : Int32
+  canonical_version : Int32
+  digest_algorithm : String
+  session_format_version : Int32
+  sequence_fnv1a64 : String
+  commits : Array[String]
+  rules : SealRules
+  events : Array[SealedEvent]
+  outcome : SealedOutcome
+  digests : SealDigests
+  metadata : SealMetadata
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SealMetadata {
+  session_revision : Int32?
+  raw_session_sha256 : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SealRules {
+  semantic_version : Int32
+  attempt_limit : Int32
+  max_observations : Int32
+  max_steps : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SealedBlocked {
+  index : Int32
+  commit_id : String
+  reason : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SealedBudget {
+  kind : String
+  limit : Int32
+  detail : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SealedConflict {
+  good : @engine.EvidenceRef
+  bad : @engine.EvidenceRef
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SealedEvent {
+  SealedRecorded(seq~ : Int32, id~ : Int32, index~ : Int32, commit_id~ : String, probe~ : @engine.Probe, attempt~ : Int32, may_retry~ : Bool)
+  SealedRetracted(seq~ : Int32, target_id~ : Int32)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SealedInsufficient {
+  missing_good : Bool
+  missing_bad : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SealedLocated {
+  index : Int32
+  commit_id : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SealedNext {
+  index : Int32
+  commit_id : String
+  span : @engine.Span
+  if_good_span : @engine.Span
+  if_bad_span : @engine.Span
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SealedOutcome {
+  kind : String
+  candidates : @engine.Span?
+  located : SealedLocated?
+  next : SealedNext?
+  blocked : Array[SealedBlocked]
+  conflict : SealedConflict?
+  insufficient : SealedInsufficient?
+  budget : SealedBudget?
+}
+
+// Type aliases
+
+// Traits
