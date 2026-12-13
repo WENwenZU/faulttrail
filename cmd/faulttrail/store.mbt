@@ -50,6 +50,128 @@ priv type FileStat
 extern "js" fn stat_sync(path : String) -> FileStat = "statSync"
 
 ///|
+#external
+priv type StatOptions
+
+///|
+extern "js" fn bigint_stat_options() -> StatOptions =
+  #| () => ({ bigint: true })
+
+///|
+#module("node:fs")
+extern "js" fn stat_bigint_sync(
+  path : String,
+  options : StatOptions,
+) -> FileStat = "statSync"
+
+///|
+#module("node:fs")
+extern "js" fn lstat_sync(path : String) -> FileStat = "lstatSync"
+
+///|
+#module("node:fs")
+extern "js" fn realpath_sync(path : String) -> String = "realpathSync"
+
+///|
+#module("node:fs")
+extern "js" fn open_sync(path : String, flags : String) -> Int32 = "openSync"
+
+///|
+#module("node:fs")
+extern "js" fn close_sync(fd : Int32) -> Unit = "closeSync"
+
+///|
+#module("node:fs")
+extern "js" fn unlink_sync(path : String) -> Unit = "unlinkSync"
+
+///|
+#module("node:fs")
+extern "js" fn write_fd_sync(
+  fd : Int32,
+  content : String,
+  encoding : String,
+) -> Unit = "writeFileSync"
+
+///|
+extern "js" fn write_report_exclusive_checked(
+  stat_bigint : (String, StatOptions) -> FileStat,
+  stat_opts : StatOptions,
+  lstat : (String) -> FileStat,
+  realpath : (String) -> String,
+  open : (String, String) -> Int32,
+  write_fd : (Int32, String, String) -> Unit,
+  close : (Int32) -> Unit,
+  unlink : (String) -> Unit,
+  session_path : String,
+  out_path : String,
+  content : String,
+) -> OpResult =
+  #| function(statBigint, statOpts, lstat, realpath, open, writeFd, close, unlink, sessionPath, outPath, content) {
+  #|   const errMsg = (e) => String((e && e.message) || e);
+  #|   const isWin = globalThis.process && globalThis.process.platform === "win32";
+  #|   const sameReal = (a, b) => {
+  #|     try {
+  #|       const ra = realpath(a);
+  #|       const rb = realpath(b);
+  #|       return isWin ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
+  #|     } catch (_) {
+  #|       return false;
+  #|     }
+  #|   };
+  #|   const sameInode = (a, b) => {
+  #|     try {
+  #|       const sa = statBigint(a, statOpts);
+  #|       const sb = statBigint(b, statOpts);
+  #|       if (sa && sb && sa.ino !== 0n && sb.ino !== 0n && sa.dev === sb.dev && sa.ino === sb.ino) {
+  #|         return true;
+  #|       }
+  #|     } catch (_) {}
+  #|     return sameReal(a, b);
+  #|   };
+  #|   if (!outPath || outPath.length === 0) {
+  #|     return { ok: false, message: "refusing to write report: empty output path" };
+  #|   }
+  #|   try {
+  #|     const outInfo = lstat(outPath);
+  #|     if (outInfo && typeof outInfo.isDirectory === "function" && outInfo.isDirectory()) {
+  #|       return { ok: false, message: `refusing to overwrite directory: ${outPath}` };
+  #|     }
+  #|     if (sessionPath && sessionPath.length > 0 && sameInode(sessionPath, outPath)) {
+  #|       return { ok: false, message: `refusing to overwrite session file: ${outPath}` };
+  #|     }
+  #|     return { ok: false, message: `refusing to overwrite existing file: ${outPath}` };
+  #|   } catch (error) {
+  #|     if (!error || error.code !== "ENOENT") {
+  #|       return { ok: false, message: `cannot inspect output path ${outPath}: ${errMsg(error)}` };
+  #|     }
+  #|   }
+  #|   let fd = -1;
+  #|   try {
+  #|     fd = open(outPath, "wx");
+  #|   } catch (error) {
+  #|     if (error && error.code === "EEXIST") {
+  #|       if (sessionPath && sessionPath.length > 0 && sameInode(sessionPath, outPath)) {
+  #|         return { ok: false, message: `refusing to overwrite session file: ${outPath}` };
+  #|       }
+  #|       return { ok: false, message: `refusing to overwrite existing file: ${outPath}` };
+  #|     }
+  #|     return { ok: false, message: `cannot create report ${outPath}: ${errMsg(error)}` };
+  #|   }
+  #|   try {
+  #|     writeFd(fd, content, "utf8");
+  #|     close(fd);
+  #|     fd = -1;
+  #|     return { ok: true, message: "" };
+  #|   } catch (error) {
+  #|     if (fd !== -1) {
+  #|       try { close(fd); } catch (_) {}
+  #|     }
+  #|     try { unlink(outPath); } catch (_) {}
+  #|     return { ok: false, message: `cannot write report ${outPath}: ${errMsg(error)}` };
+  #|   }
+  #| }
+
+///|
 extern "js" fn size_checked(
   stat : (String) -> FileStat,
   path : String,

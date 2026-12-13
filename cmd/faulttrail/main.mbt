@@ -673,7 +673,7 @@ fn cmd_export(args : Array[String]) -> Int32 {
       EXIT_OK
     }
     Some(path) =>
-      match write_report(path, text) {
+      match write_report(session_path, path, text) {
         Err(error) => {
           println("error: \{error}")
           EXIT_INPUT
@@ -701,12 +701,28 @@ fn print_text(text : String) -> Unit {
 }
 
 ///|
-fn write_report(path : String, text : String) -> Result[Unit, String] {
-  try {
-    @fs.write_string_to_file(path, text)
+fn write_report(
+  session_path : String,
+  out_path : String,
+  text : String,
+) -> Result[Unit, String] {
+  let result = write_report_exclusive_checked(
+    stat_bigint_sync,
+    bigint_stat_options(),
+    lstat_sync,
+    realpath_sync,
+    open_sync,
+    write_fd_sync,
+    close_sync,
+    unlink_sync,
+    session_path,
+    out_path,
+    text,
+  )
+  if result.ok() {
     Ok(())
-  } catch {
-    _ => Err("cannot write \{path}")
+  } else {
+    Err(result.message())
   }
 }
 
