@@ -13,12 +13,13 @@
 ///|
 /// Plain observation, indexed by position. `verdict` uses the wire codes below
 /// so that this package cannot accidentally depend on engine enums.
+#derive(Eq, Debug)
 pub(all) struct RefObs {
   index : Int32
   verdict : Int32 // 0 good, 1 bad, 2 skip, 3 unknown
   may_retry : Bool
   mut active : Bool
-} derive(Eq, Debug)
+}
 
 ///|
 pub fn verdict_code_is_conclusive(code : Int32) -> Bool {
@@ -51,13 +52,14 @@ pub fn compatible_positions(n : Int32, obs : Array[RefObs]) -> Array[Int32] {
 
 ///|
 /// What the reference model concludes from the same observations.
+#derive(Eq, Debug)
 pub(all) enum RefVerdict {
   NoBounds(Bool, Bool) // missing_good, missing_bad
   Contradiction
   Unique(Int32)
   Next(Int32)
   Stuck(Array[Int32])
-} derive(Eq, Debug)
+}
 
 ///|
 pub fn ref_verdict(

@@ -21,17 +21,23 @@
 ## 命令
 
 ```bash
-moon check --target js -d     # 零警告
+moon fmt --check
+moon check --target js --deny-warn
+moon check --target wasm --deny-warn
+moon build --target js
+moon build --target wasm
 moon test  --target js
 moon test  --target wasm
-moon info && moon fmt         # 提交前
+moon info && git diff --exit-code
 moon run --target js examples/first_parent
+moon run --target js examples/git_import
 moon run --target js cmd/faulttrail -- help
 ```
 
-工具链基线：`moon 0.1.20261028` / `moonc 0.10.18+6c83a7f62`。`moon run` 单文件
-`.mbtx` 在该基线上因核心包 `gzip` 别名冲突无法求解，故验证入口是包与测试，
-不要为了绕过它去改工具链或其他项目的配置文件。本机无 MSVC，native 后端未验证。
+工具链基线：`moonc v1.0.0-rc2+ca74ebe6d`（`moon 0.1.20261207`；历史首版基线为
+`moon 0.1.20261028` / `moonc 0.10.18+6c83a7f62`）。历史基线上 `moon run` 单文件
+`.mbtx` 曾因核心包 `gzip` 别名冲突无法求解，故验证入口统一为包与测试，不要为了
+绕过它去改全局工具链或其他项目的配置文件。本机无 MSVC，native 后端未验证。
 
 ## 不得破坏的契约
 

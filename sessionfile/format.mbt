@@ -68,6 +68,7 @@ pub(all) struct SessionFile {
 }
 
 ///|
+#derive(Eq, Debug)
 pub(all) enum FileError {
   TooLarge(Int32, Int32)
   TooManyLines(Int32, Int32)
@@ -83,7 +84,7 @@ pub(all) enum FileError {
   MissingEnd
   TrailingLine(String)
   ReplayRejected(Int32, String)
-} derive(Eq, Debug)
+}
 
 ///|
 pub fn FileError::message(self : FileError) -> String {

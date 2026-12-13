@@ -12,29 +12,33 @@ pub const OBSERVATION_ID_BOUND : Int32 = 2147483647
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
 pub(all) struct Ambiguity {
   span : Span
   blocked : Array[BlockedNote]
   why : String
-} derive(Eq, @debug.Debug)
+}
 
+#derive(Eq, @debug.Debug)
 pub(all) struct BlockedNote {
   index : Int32
   commit_id : String
   reason : String
-} derive(Eq, @debug.Debug)
+}
 
+#derive(Eq, @debug.Debug)
 pub(all) struct BudgetReport {
   kind : String
   limit : Int32
   detail : String
-} derive(Eq, @debug.Debug)
+}
 
+#derive(Eq, @debug.Debug)
 pub(all) struct ConflictReport {
   good : EvidenceRef
   bad : EvidenceRef
   why : String
-} derive(Eq, @debug.Debug)
+}
 
 pub struct Engine {
   // private fields
@@ -52,37 +56,43 @@ pub fn Engine::replay_observation(Self, Observation) -> Result[Unit, RecordError
 pub fn Engine::retract(Self, Int32) -> Result[Unit, RetractError]
 pub fn Engine::sequence(Self) -> @version.Sequence
 
+#derive(Eq, @debug.Debug)
 pub(all) struct EvidenceRef {
   obs_id : Int32
   index : Int32
   commit_id : String
-} derive(Eq, @debug.Debug)
+}
 
+#derive(Eq, @debug.Debug)
 pub(all) struct InsufficientReport {
   missing_good : Bool
   missing_bad : Bool
   why : String
-} derive(Eq, @debug.Debug)
+}
 
+#derive(Eq, @debug.Debug)
 pub(all) struct InvalidReport {
   code : String
   detail : String
-} derive(Eq, @debug.Debug)
+}
 
+#derive(Eq, @debug.Debug)
 pub(all) struct Limits {
   max_observations : Int32
   max_steps : Int32
-} derive(Eq, @debug.Debug)
+}
 pub fn Limits::default() -> Self
 pub fn Limits::new(Int32, Int32) -> Self
 pub fn Limits::validate(Self) -> Result[Unit, InvalidReport]
 
+#derive(Eq, @debug.Debug)
 pub(all) struct Located {
   index : Int32
   commit_id : String
   why : String
-} derive(Eq, @debug.Debug)
+}
 
+#derive(Eq, @debug.Debug)
 pub(all) struct Observation {
   id : Int32
   index : Int32
@@ -90,9 +100,10 @@ pub(all) struct Observation {
   attempt : Int32
   may_retry : Bool
   note : String
-} derive(Eq, @debug.Debug)
+}
 pub fn Observation::verdict(Self) -> Verdict
 
+#derive(Eq, @debug.Debug)
 pub(all) enum Outcome {
   NeedObservation(Recommendation)
   Located(Located)
@@ -100,8 +111,9 @@ pub(all) enum Outcome {
   Conflict(ConflictReport)
   Insufficient(InsufficientReport)
   Budget(BudgetReport)
-} derive(Eq, @debug.Debug)
+}
 
+#derive(Eq, @debug.Debug)
 pub(all) enum Probe {
   Passed
   Failed
@@ -109,16 +121,18 @@ pub(all) enum Probe {
   TimedOut
   Skipped
   Undetermined
-} derive(Eq, @debug.Debug)
+}
 pub fn Probe::verdict(Self) -> Verdict
 
+#derive(Eq, @debug.Debug)
 pub(all) struct Recommendation {
   index : Int32
   commit_id : String
   span : Span
   why : String
-} derive(Eq, @debug.Debug)
+}
 
+#derive(Eq, @debug.Debug)
 pub(all) enum RecordError {
   IndexOutOfRange(Int32, Int32)
   UnknownCommit(String)
@@ -126,27 +140,30 @@ pub(all) enum RecordError {
   NonCanonicalId(Int32, Int32)
   NonCanonicalAttempt(Int32, Int32)
   IdentifierSpaceExhausted(Int32)
-} derive(Eq, @debug.Debug)
+}
 pub fn RecordError::message(Self) -> String
 
+#derive(Eq, @debug.Debug)
 pub(all) enum RetractError {
   NoSuchObservation(Int32)
   AlreadyRetracted(Int32)
-} derive(Eq, @debug.Debug)
+}
 
+#derive(Eq, @debug.Debug)
 pub(all) struct Span {
   lo : Int32
   hi : Int32
-} derive(Eq, @debug.Debug)
+}
 pub fn Span::contains(Self, Int32) -> Bool
 pub fn Span::size(Self) -> Int32
 
+#derive(Eq, @debug.Debug)
 pub(all) enum Verdict {
   Good
   Bad
   Skip
   Unknown
-} derive(Eq, @debug.Debug)
+}
 pub fn Verdict::constrains(Self) -> Bool
 
 // Type aliases

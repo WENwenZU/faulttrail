@@ -15,10 +15,11 @@ pub const SEMANTIC_VERSION : Int32 = 1
 ///
 /// A correction is a `Retracted` entry, never an in-place edit: the original
 /// record keeps its identifier and stays visible in the log.
+#derive(Eq, Debug)
 pub(all) enum Event {
   Recorded(@engine.Observation)
   Retracted(Int32)
-} derive(Eq, Debug)
+}
 
 ///|
 /// Everything needed to rebuild a session, apart from the sequence itself.
@@ -26,6 +27,7 @@ pub(all) enum Event {
 /// The fields are private. A snapshot is a value that can only be produced by a
 /// session, read through accessors that copy the log, and handed back to
 /// `Session::restore`; no caller can reach in and change what will be replayed.
+#derive(Eq, Debug)
 pub struct Snapshot {
   priv semantic_version : Int32
   priv digest : String
@@ -33,7 +35,7 @@ pub struct Snapshot {
   priv attempt_limit : Int32
   priv limits : @engine.Limits
   priv events : Array[Event]
-} derive(Eq, Debug)
+}
 
 ///|
 pub fn Snapshot::semantic_version(self : Snapshot) -> Int32 {
@@ -67,11 +69,12 @@ pub fn Snapshot::events(self : Snapshot) -> Array[Event] {
 }
 
 ///|
+#derive(Eq, Debug)
 pub(all) enum RestoreError {
   VersionMismatch(Int32, Int32)
   SequenceMismatch(String)
   ReplayRejected(Int32, String)
-} derive(Eq, Debug)
+}
 
 ///|
 pub fn RestoreError::message(self : RestoreError) -> String {

@@ -13,6 +13,7 @@ pub fn plan_range(Array[String], String, String, Int32) -> Result[Range, ImportE
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
 pub(all) enum ImportError {
   EmptyChain
   ToNotTip(String, String)
@@ -20,14 +21,15 @@ pub(all) enum ImportError {
   SingleCommit(String)
   RangeTooLong(Int32)
   BadCommitId(String)
-} derive(Eq, @debug.Debug)
+}
 pub fn ImportError::message(Self) -> String
 
+#derive(Eq, @debug.Debug)
 pub(all) struct Range {
   ids : Array[String]
   from_id : String
   to_id : String
-} derive(Eq, @debug.Debug)
+}
 
 // Type aliases
 

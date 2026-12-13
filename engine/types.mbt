@@ -11,6 +11,7 @@
 
 ///|
 /// What a single probe run produced on one commit.
+#derive(Eq, Debug)
 pub(all) enum Probe {
   Passed // the target property was observed to hold
   Failed // the target property was observed not to hold
@@ -18,16 +19,17 @@ pub(all) enum Probe {
   TimedOut // the probe exceeded its time limit
   Skipped // the host decided not to run the probe
   Undetermined // the probe ran, but its result is not trustworthy
-} derive(Eq, Debug)
+}
 
 ///|
 /// What a probe result says about the target property.
+#derive(Eq, Debug)
 pub(all) enum Verdict {
   Good // the property held
   Bad // the property did not hold
   Skip // no reliable judgement was obtained
   Unknown // no reliable judgement was obtained
-} derive(Eq, Debug)
+}
 
 ///|
 pub fn Probe::verdict(self : Probe) -> Verdict {
@@ -52,6 +54,7 @@ pub fn Verdict::constrains(self : Verdict) -> Bool {
 /// One recorded observation. `id` is assigned in recording order and is stable
 /// for the lifetime of the session, so a conflict can name the exact records
 /// that disagree and a correction can point at the record it retracts.
+#derive(Eq, Debug)
 pub(all) struct Observation {
   id : Int32
   index : Int32
@@ -59,7 +62,7 @@ pub(all) struct Observation {
   attempt : Int32
   may_retry : Bool
   note : String
-} derive(Eq, Debug)
+}
 
 ///|
 pub fn Observation::verdict(self : Observation) -> Verdict {
@@ -82,10 +85,11 @@ pub fn Observation::verdict(self : Observation) -> Verdict {
 /// date when a record is accepted or retracted, so no evidence scan is charged
 /// there. The step budget covers one `outcome()` call; it is not a lifetime
 /// quota and it does not bound `candidate_span()` or the recording APIs.
+#derive(Eq, Debug)
 pub(all) struct Limits {
   max_observations : Int32
   max_steps : Int32
-} derive(Eq, Debug)
+}
 
 ///|
 pub fn Limits::new(max_observations : Int32, max_steps : Int32) -> Limits {
@@ -116,10 +120,11 @@ pub fn Limits::validate(self : Limits) -> Result[Unit, InvalidReport] {
 
 ///|
 /// Inclusive range of positions, used for candidate sets.
+#derive(Eq, Debug)
 pub(all) struct Span {
   lo : Int32
   hi : Int32
-} derive(Eq, Debug)
+}
 
 ///|
 pub fn Span::size(self : Span) -> Int32 {
@@ -137,67 +142,76 @@ pub fn Span::contains(self : Span, index : Int32) -> Bool {
 
 ///|
 /// Reference to one recorded observation, used when reporting a conflict.
+#derive(Eq, Debug)
 pub(all) struct EvidenceRef {
   obs_id : Int32
   index : Int32
   commit_id : String
-} derive(Eq, Debug)
+}
 
 ///|
+#derive(Eq, Debug)
 pub(all) struct Recommendation {
   index : Int32
   commit_id : String
   span : Span
   why : String
-} derive(Eq, Debug)
+}
 
 ///|
+#derive(Eq, Debug)
 pub(all) struct Located {
   index : Int32
   commit_id : String
   why : String
-} derive(Eq, Debug)
+}
 
 ///|
+#derive(Eq, Debug)
 pub(all) struct BlockedNote {
   index : Int32
   commit_id : String
   reason : String
-} derive(Eq, Debug)
+}
 
 ///|
+#derive(Eq, Debug)
 pub(all) struct Ambiguity {
   span : Span
   blocked : Array[BlockedNote]
   why : String
-} derive(Eq, Debug)
+}
 
 ///|
+#derive(Eq, Debug)
 pub(all) struct ConflictReport {
   good : EvidenceRef
   bad : EvidenceRef
   why : String
-} derive(Eq, Debug)
+}
 
 ///|
+#derive(Eq, Debug)
 pub(all) struct InsufficientReport {
   missing_good : Bool
   missing_bad : Bool
   why : String
-} derive(Eq, Debug)
+}
 
 ///|
+#derive(Eq, Debug)
 pub(all) struct InvalidReport {
   code : String
   detail : String
-} derive(Eq, Debug)
+}
 
 ///|
+#derive(Eq, Debug)
 pub(all) struct BudgetReport {
   kind : String
   limit : Int32
   detail : String
-} derive(Eq, Debug)
+}
 
 ///|
 /// What the engine can say. Every constructor is a complete answer: none of
@@ -209,6 +223,7 @@ pub(all) struct BudgetReport {
 /// record time (`SeqError`, `InvalidReport`, `RecordError`), before any evidence
 /// exists to reason about; a soft "invalid" outcome would suggest the engine had
 /// state worth interpreting.
+#derive(Eq, Debug)
 pub(all) enum Outcome {
   NeedObservation(Recommendation)
   Located(Located)
@@ -216,7 +231,7 @@ pub(all) enum Outcome {
   Conflict(ConflictReport)
   Insufficient(InsufficientReport)
   Budget(BudgetReport)
-} derive(Eq, Debug)
+}
 
 ///|
 /// Reasons an observation cannot be accepted.
@@ -225,6 +240,7 @@ pub(all) enum Outcome {
 /// because `Engine::replay_observation` is public: a replay must be a byte-for-
 /// byte replay of a log this engine could have produced, not a convenient way to
 /// inject records that no `observe` call would ever create.
+#derive(Eq, Debug)
 pub(all) enum RecordError {
   IndexOutOfRange(Int32, Int32)
   UnknownCommit(String)
@@ -232,7 +248,7 @@ pub(all) enum RecordError {
   NonCanonicalId(Int32, Int32)
   NonCanonicalAttempt(Int32, Int32)
   IdentifierSpaceExhausted(Int32)
-} derive(Eq, Debug)
+}
 
 ///|
 /// Observation identifiers are dense and ordered, starting at 0. The value
@@ -259,7 +275,8 @@ pub fn RecordError::message(self : RecordError) -> String {
 
 ///|
 /// Reasons a recorded observation cannot be retracted.
+#derive(Eq, Debug)
 pub(all) enum RetractError {
   NoSuchObservation(Int32)
   AlreadyRetracted(Int32)
-} derive(Eq, Debug)
+}

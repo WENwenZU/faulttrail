@@ -13,16 +13,18 @@ pub const SEMANTIC_VERSION : Int32 = 1
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
 pub(all) enum Event {
   Recorded(@engine.Observation)
   Retracted(Int32)
-} derive(Eq, @debug.Debug)
+}
 
+#derive(Eq, @debug.Debug)
 pub(all) enum RestoreError {
   VersionMismatch(Int32, Int32)
   SequenceMismatch(String)
   ReplayRejected(Int32, String)
-} derive(Eq, @debug.Debug)
+}
 pub fn RestoreError::message(Self) -> String
 
 pub struct Session {
@@ -44,9 +46,10 @@ pub fn Session::sequence(Self) -> @version.Sequence
 pub fn Session::snapshot(Self) -> Snapshot
 pub fn Session::start(@version.Sequence, limits? : @engine.Limits, attempt_limit? : Int32) -> Result[Self, @engine.InvalidReport]
 
+#derive(Eq, @debug.Debug)
 pub struct Snapshot {
   // private fields
-} derive(Eq, @debug.Debug)
+}
 pub fn Snapshot::attempt_limit(Self) -> Int32
 pub fn Snapshot::commit_count(Self) -> Int32
 pub fn Snapshot::digest(Self) -> String

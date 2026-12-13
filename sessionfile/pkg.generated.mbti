@@ -37,6 +37,7 @@ pub fn probe_from_token(String) -> @engine.Probe?
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
 pub(all) enum FileError {
   TooLarge(Int32, Int32)
   TooManyLines(Int32, Int32)
@@ -52,7 +53,7 @@ pub(all) enum FileError {
   MissingEnd
   TrailingLine(String)
   ReplayRejected(Int32, String)
-} derive(Eq, @debug.Debug)
+}
 pub fn FileError::message(Self) -> String
 
 pub(all) struct SessionFile {

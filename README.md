@@ -78,8 +78,11 @@ v0 … v(k-1) 正常        vk … v(n-1) 异常        0 ≤ k ≤ n-1
 ```bash
 # 从 Mooncakes 安装（0.1.0 起）：
 #   moon add WENwenZU/faulttrail@0.1.0
-# 从源码运行需要 MoonBit 工具链（本仓库验证于 moon 0.1.20261028 / moonc 0.10.18）
-moon check --target js
+# 从源码运行需要 MoonBit 工具链（当前验证于 moonc v1.0.0-rc2+ca74ebe6d；初始基线为 moonc 0.10.18）
+moon check --target js --deny-warn
+moon check --target wasm --deny-warn
+moon build --target js
+moon build --target wasm
 moon test  --target js
 moon test  --target wasm
 moon run --target js examples/first_parent

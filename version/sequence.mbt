@@ -8,6 +8,7 @@
 
 ///|
 /// Reasons a list of identifiers cannot be used as a commit sequence.
+#derive(Eq, Debug)
 pub(all) enum SeqError {
   EmptySequence
   LimitNotPositive(Int32)
@@ -16,7 +17,7 @@ pub(all) enum SeqError {
   IdHasControl(Int32, Int32)
   IdNotAscii(Int32, Int32)
   DuplicateId(Int32, Int32)
-} derive(Eq, Debug)
+}
 
 ///|
 pub fn SeqError::message(self : SeqError) -> String {

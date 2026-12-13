@@ -9,13 +9,15 @@
 ///|
 /// A validated range. `ids` is oldest-first and includes both endpoints, so the
 /// start commit is position 0 and the end commit is the last position.
+#derive(Eq, Debug)
 pub(all) struct Range {
   ids : Array[String]
   from_id : String
   to_id : String
-} derive(Eq, Debug)
+}
 
 ///|
+#derive(Eq, Debug)
 pub(all) enum ImportError {
   EmptyChain
   ToNotTip(String, String)
@@ -23,7 +25,7 @@ pub(all) enum ImportError {
   SingleCommit(String)
   RangeTooLong(Int32)
   BadCommitId(String)
-} derive(Eq, Debug)
+}
 
 ///|
 pub fn ImportError::message(self : ImportError) -> String {

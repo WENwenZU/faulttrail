@@ -15,20 +15,22 @@ pub fn verdict_code_is_conclusive(Int32) -> Bool
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
 pub(all) struct RefObs {
   index : Int32
   verdict : Int32
   may_retry : Bool
   mut active : Bool
-} derive(Eq, @debug.Debug)
+}
 
+#derive(Eq, @debug.Debug)
 pub(all) enum RefVerdict {
   NoBounds(Bool, Bool)
   Contradiction
   Unique(Int32)
   Next(Int32)
   Stuck(Array[Int32])
-} derive(Eq, @debug.Debug)
+}
 
 // Type aliases
 
