@@ -8,6 +8,10 @@ examples/git_import/out/
 # Local investigations and interrupted writes are not release assets.
 *.session
 !web/fixtures/*.session
+*.seal.json
+!web/fixtures/*.seal.json
 *.tmp.*
 web/dist/
+_tmp_demo/
 _tmp_web_verify/
+_tmp_*/

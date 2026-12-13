@@ -65,42 +65,56 @@ node scripts/serve_web.mjs --port 4173 --base-path /faulttrail/
 
 ## 最小可复现示例（CLI）
 
-以下示例在独立临时目录执行（避免重复运行时触发防覆盖保护），展示正常定位、封存、篡改检出与矛盾分析。在仓库根目录先执行 `moon build --target js` 构建 CLI 入口 `_build/js/debug/build/cmd/faulttrail/faulttrail.js`：
+以下示例每次运行时通过 `mktemp -d` 在仓库外部创建独立临时目录（支持包含空格与中文的路径，可重复执行且不污染工作区或候选包），展示正常定位、封存、篡改检出与矛盾分析。在仓库根目录先执行 `moon build --target js` 构建 CLI 入口：
 
 ```bash
-# 1. 创建临时目录与提交序列
-mkdir -p _tmp_demo
-printf "v0\nv1\nv2\n" > _tmp_demo/seq.txt
+set -euo pipefail
+
+CLI="_build/js/debug/build/cmd/faulttrail/faulttrail.js"
+DEMO_DIR="$(mktemp -d)"
+trap 'rm -rf -- "$DEMO_DIR"' EXIT
+
+# 1. 创建独立临时提交序列
+printf "v0\nv1\nv2\n" > "$DEMO_DIR/seq.txt"
 
 # 2. 启动会话并记录观察（#0 v0 passed, #1 v2 failed, #2 v1 passed）
-node _build/js/debug/build/cmd/faulttrail/faulttrail.js start --sequence _tmp_demo/seq.txt --session _tmp_demo/a.session
-node _build/js/debug/build/cmd/faulttrail/faulttrail.js record --session _tmp_demo/a.session --commit v0 --probe passed
-node _build/js/debug/build/cmd/faulttrail/faulttrail.js record --session _tmp_demo/a.session --commit v2 --probe failed
-node _build/js/debug/build/cmd/faulttrail/faulttrail.js record --session _tmp_demo/a.session --commit v1 --probe passed
+node "$CLI" start --sequence "$DEMO_DIR/seq.txt" --session "$DEMO_DIR/a.session"
+node "$CLI" record --session "$DEMO_DIR/a.session" --commit v0 --probe passed
+node "$CLI" record --session "$DEMO_DIR/a.session" --commit v2 --probe failed
+node "$CLI" record --session "$DEMO_DIR/a.session" --commit v1 --probe passed
 
 # 3. 正常单调定位（预期 exit 0 -> Located v2）
-node _build/js/debug/build/cmd/faulttrail/faulttrail.js next --session _tmp_demo/a.session --json
+node "$CLI" next --session "$DEMO_DIR/a.session" --json
 
 # 4. 生成规范封存清单（预期 exit 0，seal_sha256 为 83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090）
-node _build/js/debug/build/cmd/faulttrail/faulttrail.js seal --session _tmp_demo/a.session --out _tmp_demo/a.seal.json
+node "$CLI" seal --session "$DEMO_DIR/a.session" --out "$DEMO_DIR/a.seal.json"
 
 # 5. 使用独立摘要核验原会话（预期 exit 0 -> VERIFIED / MATCH）
-node _build/js/debug/build/cmd/faulttrail/faulttrail.js verify \
-  --session _tmp_demo/a.session \
-  --seal _tmp_demo/a.seal.json \
+node "$CLI" verify \
+  --session "$DEMO_DIR/a.session" \
+  --seal "$DEMO_DIR/a.seal.json" \
   --expected-sha256 83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090 \
   --json
 
-# 6. 对内置冲突样例执行矛盾分析（预期 exit 5 -> 发现冲突）与复测建议（预期 exit 0）
-node _build/js/debug/build/cmd/faulttrail/faulttrail.js analyze --session web/fixtures/case_b_conflict.session --json
-node _build/js/debug/build/cmd/faulttrail/faulttrail.js retest --session web/fixtures/case_b_conflict.session --json
+# 6. 对内置冲突样例执行矛盾分析（预期业务退出码 5 -> 发现冲突）与复测建议（预期 exit 0）
+set +e
+node "$CLI" analyze --session web/fixtures/case_b_conflict.session --json
+rc=$?
+set -e
+test "$rc" -eq 5
 
-# 7. 用案例 A 原封存与原摘要核验被修改的案例 C（预期 exit 7 -> CHANGED_OR_MISMATCH, v2 -> v1）
-node _build/js/debug/build/cmd/faulttrail/faulttrail.js verify \
+node "$CLI" retest --session web/fixtures/case_b_conflict.session --json
+
+# 7. 用案例 A 原封存与原摘要核验被修改的案例 C（预期业务退出码 7 -> CHANGED_OR_MISMATCH, v2 -> v1）
+set +e
+node "$CLI" verify \
   --session web/fixtures/case_c_tampered.session \
   --seal web/fixtures/case_a_located.seal.json \
   --expected-sha256 83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090 \
   --json
+rc=$?
+set -e
+test "$rc" -eq 7
 ```
 
 ---
@@ -207,5 +221,5 @@ node scripts/readme_smoke.mjs
 ## 版本变化、作者与许可
 
 - 完整版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
-- 维护者与提交账号：`WENwenZU`（GitHub 与 Mooncakes）。本轮代码、测试与文档由 AI 编码代理在用户指令下完成并经本地干净克隆复跑验证，仓库不包含真实姓名、私人邮箱、本机绝对路径或凭据。
+- 维护者与提交账号：`WENwenZU`（GitHub 与 Mooncakes）。本轮代码、测试与文档由 AI 编码代理在用户指令下完成并经本地干净克隆复跑验证；演示和测试使用合成数据，不包含真实调查会话、个人联系方式或登录凭据。
 - 许可证：Apache-2.0，详见 [LICENSE](LICENSE)。

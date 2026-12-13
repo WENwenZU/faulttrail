@@ -25,102 +25,171 @@ function assert(cond, msg) {
   if (!cond) throw new Error(`Workbench assertion failed: ${msg}`);
 }
 
+class VerifyAssertionError extends Error {
+  constructor(code, message) {
+    super(`[${code}] ${message}`);
+    this.name = "VerifyAssertionError";
+    this.code = code;
+  }
+}
+
+function assertVerifyField(cond, code, message) {
+  if (!cond) throw new VerifyAssertionError(code, message);
+}
+
 function assertVerifyStateExact(actual, expected, label) {
-  assert(actual && actual.env && actual.env.ok === true, `${label}: verify envelope ok`);
+  assertVerifyField(actual && actual.env && actual.env.ok === true, "VERIFY_ENVELOPE_NOT_OK", `${label}: verify envelope ok`);
   const env = actual.env;
   const res = env.result;
-  assert(env.exit_code === expected.exit_code, `${label}: exit_code expected ${expected.exit_code}, got ${env.exit_code}`);
-  assert(res.status === expected.status, `${label}: status expected ${expected.status}, got ${res.status}`);
-  assert(
+  assertVerifyField(
+    env.exit_code === expected.exit_code,
+    "VERIFY_EXIT_CODE_MISMATCH",
+    `${label}: exit_code expected ${expected.exit_code}, got ${env.exit_code}`
+  );
+  assertVerifyField(
+    res.status === expected.status,
+    "VERIFY_STATUS_MISMATCH",
+    `${label}: status expected ${expected.status}, got ${res.status}`
+  );
+  assertVerifyField(
     res.integrity.expected_anchor === expected.expected_anchor,
+    "VERIFY_EXPECTED_ANCHOR_MISMATCH",
     `${label}: expected_anchor expected ${expected.expected_anchor}, got ${res.integrity.expected_anchor}`
   );
-  assert(
+  assertVerifyField(
     res.replay.outcome_changed === expected.outcome_changed,
+    "VERIFY_OUTCOME_CHANGED_MISMATCH",
     `${label}: outcome_changed expected ${expected.outcome_changed}, got ${res.replay.outcome_changed}`
   );
-  assert(res.diff_count === expected.diff_count, `${label}: diff_count expected ${expected.diff_count}, got ${res.diff_count}`);
-  assert(
+  assertVerifyField(
+    res.diff_count === expected.diff_count,
+    "VERIFY_DIFF_COUNT_MISMATCH",
+    `${label}: diff_count expected ${expected.diff_count}, got ${res.diff_count}`
+  );
+  assertVerifyField(
     actual.bannerClass === expected.bannerClass,
+    "VERIFY_BANNER_CLASS_MISMATCH",
     `${label}: UI banner class expected ${expected.bannerClass}, got ${actual.bannerClass}`
   );
-  assert(
-    actual.bannerText.includes(`核验结论：${expected.status}（`) &&
-      actual.bannerText.includes(`外部摘要锚点：${expected.expected_anchor}（`),
-    `${label}: UI banner exact tokens missing in '${actual.bannerText}'`
+  assertVerifyField(
+    actual.bannerText.includes(`核验结论：${expected.status}（`),
+    "VERIFY_BANNER_STATUS_TOKEN_MISMATCH",
+    `${label}: UI banner status token '核验结论：${expected.status}（' missing in '${actual.bannerText}'`
+  );
+  assertVerifyField(
+    actual.bannerText.includes(`外部摘要锚点：${expected.expected_anchor}（`),
+    "VERIFY_BANNER_ANCHOR_TOKEN_MISMATCH",
+    `${label}: UI banner anchor token '外部摘要锚点：${expected.expected_anchor}（' missing in '${actual.bannerText}'`
   );
 }
 
 function runVerifyAssertionNegativeSelfTests() {
-  const mkSample = (status, anchor, exitCode, outcomeChanged, diffCount, bannerClass) => ({
-    env: {
-      ok: true,
-      exit_code: exitCode,
-      result: {
-        status,
-        integrity: { expected_anchor: anchor },
-        replay: { outcome_changed: outcomeChanged },
-        diff_count: diffCount,
+  const mkFromExpected = (exp, overrides = {}) => {
+    const status = overrides.status !== undefined ? overrides.status : exp.status;
+    const anchor = overrides.expected_anchor !== undefined ? overrides.expected_anchor : exp.expected_anchor;
+    const exitCode = overrides.exit_code !== undefined ? overrides.exit_code : exp.exit_code;
+    const outcomeChanged = overrides.outcome_changed !== undefined ? overrides.outcome_changed : exp.outcome_changed;
+    const diffCount = overrides.diff_count !== undefined ? overrides.diff_count : exp.diff_count;
+    const bannerClass = overrides.bannerClass !== undefined ? overrides.bannerClass : exp.bannerClass;
+    const bannerStatus = overrides.bannerStatus !== undefined ? overrides.bannerStatus : exp.status;
+    const bannerAnchor = overrides.bannerAnchor !== undefined ? overrides.bannerAnchor : exp.expected_anchor;
+    return {
+      env: {
+        ok: true,
+        exit_code: exitCode,
+        result: {
+          status,
+          integrity: { expected_anchor: anchor },
+          replay: { outcome_changed: outcomeChanged },
+          diff_count: diffCount,
+        },
       },
-    },
-    bannerClass,
-    bannerText: `核验结论：${status}（exit_code=${exitCode}） · 外部摘要锚点：${anchor}（来源=USER）`,
-  });
-
-  const mustThrow = (fn, name) => {
-    let threw = false;
-    try {
-      fn();
-    } catch (_) {
-      threw = true;
-    }
-    assert(threw, `Negative self-test '${name}' MUST reject mismatched anchor`);
+      bannerClass,
+      bannerText: `核验结论：${bannerStatus}（exit_code=${exitCode}） · 外部摘要锚点：${bannerAnchor}（来源=USER）`,
+    };
   };
 
-  const mismatchSample = mkSample("CHANGED_OR_MISMATCH", "MISMATCH", 7, null, 1, "err-banner");
-  const matchSample = mkSample("VERIFIED", "MATCH", 0, false, 0, "ok-box");
-  const notProvidedSample = mkSample("VERIFIED", "NOT_PROVIDED", 0, false, 0, "warn-banner");
+  const mustThrowCode = (fn, expectedCode, name) => {
+    let caught = null;
+    try {
+      fn();
+    } catch (e) {
+      caught = e;
+    }
+    assert(caught !== null, `Negative self-test '${name}' did not throw`);
+    assert(
+      caught instanceof VerifyAssertionError && caught.code === expectedCode,
+      `Negative self-test '${name}' expected VerifyAssertionError(${expectedCode}), got ${caught?.name}(${caught?.code}): ${caught?.message}`
+    );
+    return { case: name, expectedCode, actualCode: caught.code, rejected: true, reason: caught.message };
+  };
 
-  mustThrow(
-    () =>
-      assertVerifyStateExact(
-        mismatchSample,
-        { status: "VERIFIED", expected_anchor: "MATCH", exit_code: 0, outcome_changed: false, diff_count: 0, bannerClass: "ok-box" },
-        "neg_mismatch_as_match"
-      ),
-    "MISMATCH rejected by MATCH assertion"
-  );
-  mustThrow(
-    () =>
-      assertVerifyStateExact(
-        matchSample,
-        { status: "CHANGED_OR_MISMATCH", expected_anchor: "MISMATCH", exit_code: 7, outcome_changed: null, diff_count: 1, bannerClass: "err-banner" },
-        "neg_match_as_mismatch"
-      ),
-    "MATCH rejected by MISMATCH assertion"
-  );
-  mustThrow(
-    () =>
-      assertVerifyStateExact(
-        notProvidedSample,
-        { status: "VERIFIED", expected_anchor: "MATCH", exit_code: 0, outcome_changed: false, diff_count: 0, bannerClass: "ok-box" },
-        "neg_not_provided_as_match"
-      ),
-    "NOT_PROVIDED rejected by MATCH assertion"
-  );
-  mustThrow(
-    () =>
-      assertVerifyStateExact(
-        notProvidedSample,
-        { status: "CHANGED_OR_MISMATCH", expected_anchor: "MISMATCH", exit_code: 7, outcome_changed: null, diff_count: 1, bannerClass: "err-banner" },
-        "neg_not_provided_as_mismatch"
-      ),
-    "NOT_PROVIDED rejected by MISMATCH assertion"
-  );
+  const expMatch = {
+    status: "VERIFIED",
+    expected_anchor: "MATCH",
+    exit_code: 0,
+    outcome_changed: false,
+    diff_count: 0,
+    bannerClass: "ok-box",
+  };
+  const expMismatch = {
+    status: "CHANGED_OR_MISMATCH",
+    expected_anchor: "MISMATCH",
+    exit_code: 7,
+    outcome_changed: null,
+    diff_count: 1,
+    bannerClass: "err-banner",
+  };
+
+  // Sanity: unmutated baseline passes
+  assertVerifyStateExact(mkFromExpected(expMatch), expMatch, "baseline_match");
+  assertVerifyStateExact(mkFromExpected(expMismatch), expMismatch, "baseline_mismatch");
+
+  const results = [
+    // 1-4: Single-variable structured expected_anchor mutations (all other fields identical to expected)
+    mustThrowCode(
+      () => assertVerifyStateExact(mkFromExpected(expMismatch, { expected_anchor: "MATCH" }), expMismatch, "sv_anchor_match_vs_mismatch"),
+      "VERIFY_EXPECTED_ANCHOR_MISMATCH",
+      "structured_anchor_MATCH_rejected_by_MISMATCH"
+    ),
+    mustThrowCode(
+      () => assertVerifyStateExact(mkFromExpected(expMatch, { expected_anchor: "MISMATCH" }), expMatch, "sv_anchor_mismatch_vs_match"),
+      "VERIFY_EXPECTED_ANCHOR_MISMATCH",
+      "structured_anchor_MISMATCH_rejected_by_MATCH"
+    ),
+    mustThrowCode(
+      () => assertVerifyStateExact(mkFromExpected(expMatch, { expected_anchor: "NOT_PROVIDED" }), expMatch, "sv_anchor_not_provided_vs_match"),
+      "VERIFY_EXPECTED_ANCHOR_MISMATCH",
+      "structured_anchor_NOT_PROVIDED_rejected_by_MATCH"
+    ),
+    mustThrowCode(
+      () => assertVerifyStateExact(mkFromExpected(expMismatch, { expected_anchor: "NOT_PROVIDED" }), expMismatch, "sv_anchor_not_provided_vs_mismatch"),
+      "VERIFY_EXPECTED_ANCHOR_MISMATCH",
+      "structured_anchor_NOT_PROVIDED_rejected_by_MISMATCH"
+    ),
+    // 5-6: Single-variable visible banner anchor mutations (all structured fields & bannerClass identical)
+    mustThrowCode(
+      () => assertVerifyStateExact(mkFromExpected(expMatch, { bannerAnchor: "MISMATCH" }), expMatch, "sv_banner_anchor_mismatch_vs_match"),
+      "VERIFY_BANNER_ANCHOR_TOKEN_MISMATCH",
+      "banner_anchor_MISMATCH_rejected_by_MATCH"
+    ),
+    mustThrowCode(
+      () => assertVerifyStateExact(mkFromExpected(expMismatch, { bannerAnchor: "MATCH" }), expMismatch, "sv_banner_anchor_match_vs_mismatch"),
+      "VERIFY_BANNER_ANCHOR_TOKEN_MISMATCH",
+      "banner_anchor_MATCH_rejected_by_MISMATCH"
+    ),
+    // 7: Single-variable bannerClass mutation (all structured fields & bannerText identical)
+    mustThrowCode(
+      () => assertVerifyStateExact(mkFromExpected(expMatch, { bannerClass: "err-banner" }), expMatch, "sv_banner_class_err_vs_ok"),
+      "VERIFY_BANNER_CLASS_MISMATCH",
+      "banner_class_err_rejected_by_ok_box"
+    ),
+  ];
+
   return {
-    mismatchRejectedByMatch: true,
-    matchRejectedByMismatch: true,
-    notProvidedRejectedByMatchAndMismatch: true,
+    totalSingleVariableCases: results.length,
+    allRejectedWithExpectedCode: results.every((r) => r.rejected && r.actualCode === r.expectedCode),
+    cases: results,
   };
 }
 

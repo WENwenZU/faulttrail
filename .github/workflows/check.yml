@@ -93,7 +93,15 @@ jobs:
           unzip -Z1 "$zip_file" | grep -qx "moon.mod"
           unzip -Z1 "$zip_file" | grep -qx "LICENSE"
           unzip -Z1 "$zip_file" | grep -qx "README.md"
-          if unzip -Z1 "$zip_file" | grep -Eq '^(\.git/|\.mooncakes/|_build/|web/dist/)'; then
-            echo "::error::forbidden cache/build artifact found in candidate archive"
+          unzip -Z1 "$zip_file" | grep -qx "web/fixtures/case_a_located.session"
+          unzip -Z1 "$zip_file" | grep -qx "web/fixtures/case_a_located.seal.json"
+          unzip -Z1 "$zip_file" | grep -qx "web/fixtures/case_b_conflict.session"
+          unzip -Z1 "$zip_file" | grep -qx "web/fixtures/case_c_tampered.session"
+          if unzip -Z1 "$zip_file" | grep -Eq '^(\.git/|\.mooncakes/|_build/|web/dist/|_tmp_)'; then
+            echo "::error::forbidden cache/build/temp directory found in candidate archive"
+            exit 1
+          fi
+          if unzip -Z1 "$zip_file" | grep -E '\.(session|seal\.json)$' | grep -Evq '^web/fixtures/'; then
+            echo "::error::unexpected session or seal file outside web/fixtures/ found in candidate archive"
             exit 1
           fi
