@@ -85,6 +85,12 @@ test "help entrypoints (help, --help, -h) all succeed and list all implemented o
     text.contains("verify  --session <session-file> --seal <seal.json>"),
   )
   assert_true(text.contains("--expected-sha256"))
+  assert_true(
+    text.contains(
+      "analyze --session <session-file> [--json | --markdown] [--out <file>]",
+    ),
+  )
+  assert_true(text.contains("retest  --session <session-file> [--json]"))
   assert_true(text.contains("help | --help | -h"))
   assert_true(text.contains("mutually exclusive"))
   assert_true(text.contains("first-parent"))
@@ -100,7 +106,7 @@ test "help entrypoints (help, --help, -h) all succeed and list all implemented o
   assert_true(text.contains("6 budget"))
   assert_true(text.contains("7 verify mismatch/changed"))
   assert_true(text.contains("8 unsupported"))
-  assert_true(text.contains("explain exits 0"))
+  assert_true(text.contains("explain/retest exit 0"))
 }
 
 ///|

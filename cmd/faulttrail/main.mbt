@@ -89,6 +89,10 @@ fn usage_text() -> String {
   out.write_string(
     "                     [--expected-sha256 <64-hex>] [--json]\n",
   )
+  out.write_string(
+    "  faulttrail analyze --session <session-file> [--json | --markdown] [--out <file>]\n",
+  )
+  out.write_string("  faulttrail retest  --session <session-file> [--json]\n")
   out.write_string("  faulttrail help | --help | -h\n")
   out.write_string("\n")
   out.write_string("notes:\n")
@@ -128,6 +132,12 @@ fn usage_text() -> String {
     "    independently stored digest, and --json for single-line JSON output.\n",
   )
   out.write_string(
+    "  - analyze and retest are read-only; --json and --markdown are mutually\n",
+  )
+  out.write_string(
+    "    exclusive, and --out uses exclusive creation (no overwrite).\n",
+  )
+  out.write_string(
     "  - session saves write to a sibling temporary file first so a failed save\n",
   )
   out.write_string(
@@ -135,19 +145,19 @@ fn usage_text() -> String {
   )
   out.write_string("\n")
   out.write_string(
-    "exit codes: 0 ok (next: suggestion or located; verify: all checks pass),\n",
+    "exit codes: 0 ok (next: suggestion or located; verify: all checks pass; analyze: no conflict),\n",
   )
   out.write_string(
     "            1 input/io/invalid, 2 usage, 3 insufficient, 4 ambiguous,\n",
   )
   out.write_string(
-    "            5 conflict, 6 budget, 7 verify mismatch/changed,\n",
+    "            5 conflict (next/analyze), 6 budget, 7 verify mismatch/changed,\n",
   )
   out.write_string(
-    "            8 unsupported version/algorithm or incomplete verify\n",
+    "            8 unsupported version/algorithm or incomplete verify/analyze\n",
   )
   out.write_string(
-    "            (explain exits 0 once the session file reads; use next for state)\n",
+    "            (explain/retest exit 0 once the session reads cleanly; use next/analyze for state)\n",
   )
   out.to_string()
 }
@@ -1032,6 +1042,209 @@ fn cmd_verify(args : Array[String]) -> Int32 {
 }
 
 ///|
+fn parse_options_no_dup(
+  args : Array[String],
+  value_keys : Array[String],
+  flag_keys : Array[String],
+) -> Result[Parsed, String] {
+  let values : Map[String, String] = Map([])
+  let flags : Map[String, Bool] = Map([])
+  let mut i = 0
+  while i < args.length() {
+    let token = args[i]
+    if token.length() < 3 || token[:2].to_owned() != "--" {
+      return Err("unexpected argument: \{token}")
+    }
+    let name = token[2:].to_owned()
+    if contains(value_keys, name) {
+      if i + 1 >= args.length() {
+        return Err("option --\{name} needs a value")
+      }
+      match values.get(name) {
+        Some(_) => return Err("duplicate option: --\{name}")
+        None => ()
+      }
+      values.set(name, args[i + 1])
+      i = i + 2
+    } else if contains(flag_keys, name) {
+      match flags.get(name) {
+        Some(_) => return Err("duplicate option: --\{name}")
+        None => ()
+      }
+      flags.set(name, true)
+      i = i + 1
+    } else {
+      return Err("unknown option: --\{name}")
+    }
+  }
+  Ok({ values, flags, })
+}
+
+///|
+fn print_analysis_text(report : @analysis.AnalysisReport) -> Unit {
+  println(
+    "analysis: \{report.analysis_rules} (schema \{report.schema_version})",
+  )
+  println(
+    "commits: \{report.commit_count}, events: \{report.total_events}, active: \{report.active_observations}, retracted: \{report.retracted_observations}",
+  )
+  println(
+    "engine_outcome: \{report.engine_outcome_kind}, monotone_feasible: \{report.monotone_feasible}, has_sufficient_endpoints: \{report.has_sufficient_endpoints}, incomplete: \{report.incomplete}",
+  )
+  println("distributions:")
+  for d in report.distributions {
+    if d.total_observations > 0 {
+      let p = d.active_probes
+      println(
+        "  [\{d.commit_index}] \{d.commit_id} class=\{d.classification.code()} active=\{d.active_observations} retracted=\{d.retracted_observations} (P=\{p.passed} F=\{p.failed} BF=\{p.build_failed} TO=\{p.timed_out} SK=\{p.skipped} UN=\{p.undetermined}) conflict=\{d.has_direct_conflict}",
+      )
+    }
+  }
+  println("transitions: \{report.transitions.length()}")
+  for t in report.transitions {
+    println(
+      "  \{t.kind.code()} \{t.from_commit_id}(\{t.from_index}) -> \{t.to_commit_id}(\{t.to_index}) candidate=[\{t.candidate_lo},\{t.candidate_hi}] gap=\{t.gap_unobserved_count}/\{t.gap_inconclusive_count}/\{t.gap_mixed_count}",
+    )
+  }
+  let c = report.conflicts
+  println(
+    "conflicts: same_commit_commits=\{c.same_commit_conflict_commits} cross_commit_pairs=\{c.cross_commit_conflict_pairs} same_obs_pairs=\{c.same_commit_observation_pairs} cross_obs_pairs=\{c.cross_commit_observation_pairs} total_obs_pairs=\{c.total_observation_pairs} truncated=\{c.witnesses_truncated}",
+  )
+  match c.primary_witness {
+    Some(w) =>
+      println(
+        "primary_witness: \{w.kind.code()} Failed #\{w.failed.obs_id}(\{w.failed.commit_id}@\{w.failed.commit_index}) vs Passed #\{w.passed.obs_id}(\{w.passed.commit_id}@\{w.passed.commit_index}) dist=\{w.commit_distance}",
+      )
+    None => println("primary_witness: none")
+  }
+  println(
+    "retest_suggestions: \{report.suggestions.length()} (truncated=\{report.suggestions_truncated})",
+  )
+  for s in report.suggestions {
+    println(
+      "  #\{s.rank} [\{s.priority.code()}] \{s.commit_id}@\{s.commit_index} (\{s.retest_guidance}, auto=\{s.engine_auto_testable}): \{s.explanation}",
+    )
+  }
+  println("provenance: \{report.provenance}")
+}
+
+///|
+fn cmd_analyze(args : Array[String]) -> Int32 {
+  let parsed = match
+    parse_options_no_dup(args, ["session", "out"], ["json", "markdown"]) {
+    Err(error) => {
+      eprintln_stderr("error: \{error}")
+      return EXIT_USAGE
+    }
+    Ok(parsed) => parsed
+  }
+  let as_json = parsed.flags.get("json") is Some(_)
+  let as_md = parsed.flags.get("markdown") is Some(_)
+  if as_json && as_md {
+    eprintln_stderr("error: --json and --markdown are mutually exclusive")
+    return EXIT_USAGE
+  }
+  let session_path = match required(parsed, "session") {
+    Err(error) => {
+      eprintln_stderr("error: \{error}")
+      return EXIT_USAGE
+    }
+    Ok(value) => value
+  }
+  let file = match load(session_path) {
+    Err(error) => {
+      eprintln_stderr("error: \{error}")
+      return EXIT_INPUT
+    }
+    Ok(file) => file
+  }
+  let report = @analysis.analyze_session(file.session)
+  match parsed.values.get("out") {
+    Some(out_path) => {
+      let body = if as_json {
+        @analysis.analysis_report_json(report) + "\n"
+      } else {
+        @analysis.analysis_report_markdown(report)
+      }
+      match write_report(session_path, out_path, body) {
+        Err(error) => {
+          eprintln_stderr("error: \{error}")
+          return EXIT_INPUT
+        }
+        Ok(_) =>
+          if as_json {
+            println(@analysis.analysis_report_json(report))
+          } else {
+            println("analysis_report: \{out_path}")
+          }
+      }
+    }
+    None =>
+      if as_json {
+        println(@analysis.analysis_report_json(report))
+      } else if as_md {
+        print_text(@analysis.analysis_report_markdown(report))
+      } else {
+        print_analysis_text(report)
+      }
+  }
+  if report.incomplete {
+    EXIT_UNSUPPORTED
+  } else if report.conflicts.has_conflict {
+    EXIT_CONFLICT
+  } else {
+    EXIT_OK
+  }
+}
+
+///|
+fn cmd_retest(args : Array[String]) -> Int32 {
+  let parsed = match parse_options_no_dup(args, ["session"], ["json"]) {
+    Err(error) => {
+      eprintln_stderr("error: \{error}")
+      return EXIT_USAGE
+    }
+    Ok(parsed) => parsed
+  }
+  let as_json = parsed.flags.get("json") is Some(_)
+  let session_path = match required(parsed, "session") {
+    Err(error) => {
+      eprintln_stderr("error: \{error}")
+      return EXIT_USAGE
+    }
+    Ok(value) => value
+  }
+  let file = match load(session_path) {
+    Err(error) => {
+      eprintln_stderr("error: \{error}")
+      return EXIT_INPUT
+    }
+    Ok(file) => file
+  }
+  let report = @analysis.analyze_session(file.session)
+  if as_json {
+    println(@analysis.retest_suggestions_json(report))
+  } else {
+    println(
+      "retest_suggestions: \{report.suggestions.length()} (monotone_feasible=\{report.monotone_feasible}, truncated=\{report.suggestions_truncated})",
+    )
+    for s in report.suggestions {
+      println(
+        "  #\{s.rank} [\{s.priority.code()}] \{s.commit_id}@\{s.commit_index} (\{s.retest_guidance}, auto=\{s.engine_auto_testable}): \{s.explanation}",
+      )
+    }
+    if report.suggestions.length() == 0 {
+      println("  none (no conflicting observations or open transition gaps)")
+    }
+  }
+  if report.incomplete {
+    EXIT_UNSUPPORTED
+  } else {
+    EXIT_OK
+  }
+}
+
+///|
 fn dispatch(command : String, args : Array[String]) -> Int32 {
   match command {
     "start" => cmd_start(args)
@@ -1043,6 +1256,8 @@ fn dispatch(command : String, args : Array[String]) -> Int32 {
     "export" => cmd_export(args)
     "seal" => cmd_seal(args)
     "verify" => cmd_verify(args)
+    "analyze" => cmd_analyze(args)
+    "retest" => cmd_retest(args)
     "help" | "--help" | "-h" => {
       usage()
       EXIT_OK

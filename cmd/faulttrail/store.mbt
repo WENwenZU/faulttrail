@@ -231,6 +231,12 @@ extern "js" fn set_exit_code(code : Int32) -> Unit =
   #| }
 
 ///|
+extern "js" fn eprintln_stderr(line : String) -> Unit =
+  #| (line) => {
+  #|   globalThis.process.stderr.write(String(line) + "\n");
+  #| }
+
+///|
 fn read_text(path : String) -> Result[String, String] {
   Ok(@fs.read_file_to_string(path)) catch {
     _ => Err("cannot read \{path}")
