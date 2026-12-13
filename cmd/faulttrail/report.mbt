@@ -5,6 +5,33 @@
 /// the repository or the session file lives.
 
 ///|
+/// Escape a dynamic string for safe rendering inside a Markdown table cell.
+///
+/// Preserves ordinary identifiers unchanged while preventing pipes, backslashes,
+/// backticks, Markdown links, emphasis markers and HTML tags from breaking the
+/// table structure or being interpreted as markup.
+fn md_table_cell(text : String) -> String {
+  let out = StringBuilder::StringBuilder()
+  for ch in text {
+    match ch {
+      '\\' => out.write_string("\\\\")
+      '|' => out.write_string("\\|")
+      '`' => out.write_string("\\`")
+      '[' => out.write_string("\\[")
+      ']' => out.write_string("\\]")
+      '*' => out.write_string("\\*")
+      '~' => out.write_string("\\~")
+      '&' => out.write_string("&amp;")
+      '<' => out.write_string("&lt;")
+      '>' => out.write_string("&gt;")
+      '\r' | '\n' => out.write_char(' ')
+      _ => out.write_char(ch)
+    }
+  }
+  out.to_string()
+}
+
+///|
 fn render_report(file : @sessionfile.SessionFile) -> String {
   let session = file.session
   let out = StringBuilder::StringBuilder()
@@ -25,7 +52,7 @@ fn render_report(file : @sessionfile.SessionFile) -> String {
   out.write_string("## Sequence\n\n| position | commit |\n| --- | --- |\n")
   let ids = session.sequence().ids()
   for i = 0; i < ids.length(); i = i + 1 {
-    out.write_string("| \{i} | \{ids[i]} |\n")
+    out.write_string("| \{i} | \{md_table_cell(ids[i])} |\n")
   }
   out.write_string("\n## Evidence\n\n")
   if records.length() == 0 {
@@ -45,7 +72,7 @@ fn render_report(file : @sessionfile.SessionFile) -> String {
         "retracted"
       }
       out.write_string(
-        "| #\{record.id} | \{verdict_name(record.verdict())} | \{record.index} | \{commit} | \{record.attempt} | \{state} |\n",
+        "| #\{record.id} | \{verdict_name(record.verdict())} | \{record.index} | \{md_table_cell(commit)} | \{record.attempt} | \{state} |\n",
       )
     }
   }
@@ -80,7 +107,7 @@ fn render_report(file : @sessionfile.SessionFile) -> String {
       )
       for note in report.blocked {
         out.write_string(
-          "| \{note.commit_id} | \{note.index} | \{note.reason} |\n",
+          "| \{md_table_cell(note.commit_id)} | \{note.index} | \{md_table_cell(note.reason)} |\n",
         )
       }
     }
