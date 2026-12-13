@@ -1,0 +1,39 @@
+# Changelog
+
+本文件记录 `WENwenZU/faulttrail` 各版本的真实能力演变。
+
+## 0.2.0（本地发布候选，十二月增量）
+
+> 注：`0.2.0` 当前处于本地发布候选准备阶段，尚未在 Mooncakes 正式发布，GitHub Pages 亦尚未公开部署。
+
+### 工具链、工程规范与 CLI 加固（Phase 1）
+- 正式迁移至 MoonBit RC2 工具链（`moonc v1.0.0-rc2+ca74ebe6d`），修复废弃 `derive(...)` 等语法，双后端（JS / Wasm）`moon check --deny-warn` 零警告通过。
+- 为报告与清单导出引入排他独占创建（`wx`）及路径别名防覆盖保护，防止导出操作覆盖当前会话、其他会话、已有文件或目录。
+- 修复 Markdown 报告动态表格与段落转义，采用统一 ASCII 标点数字实体编码，保留合法特殊标识显示完整性而不改变原始会话与 JSON。
+- 补齐 CLI 帮助文本与参数文档一致性（覆盖 `next --json`、`start --repo --from --to`、退出码 `0–8` 等）。
+
+### 确定性规范封存与篡改核验（Phase 2 / 2.1）
+- 新增纯 MoonBit 双后端包 `seal/`：实现 `faulttrail-seal` v1（`canonical_version = 1`）确定性规范编码、四分区与总摘要 SHA-256、基线重放一致性核验、细粒度事件差异定位（`SEQUENCE_CHANGED`、`RULES_CHANGED`、`EVENT_MODIFIED`、`EVENT_ADDED`、`EVENT_REMOVED`、`EVENT_REORDERED`、`RETRACTION_CHANGED`、`OUTCOME_CHANGED` 等）以及三层可信边界表达。
+- 新增 CLI 命令 `faulttrail seal` 与 `faulttrail verify`（支持 `--expected-sha256` 外部独立可信锚点与 `--json`）。
+- 统一内存 API 边界：`verify_session` 与 `create_seal` 均明确拒绝含非空 `Observation.note` 的会话给出完整核验通过结论，且不在诊断输出中泄露备注正文。
+- 完整兼容 `0.1.0` 旧版会话格式与重放语义；新增双后端 `examples/seal_verify` 与 36 组封存/篡改批量对照。
+
+### 矛盾证据、非单调分析与复测建议（Phase 3 / 3.1 / 3.2）
+- 新增纯 MoonBit 双后端只读分析包 `analysis/`（`faulttrail-analysis-v1`）：统计逐提交六类 `Probe` 分布与互斥分类（`UNOBSERVED`、`GOOD_ONLY`、`BAD_ONLY`、`MIXED`、`INCONCLUSIVE_ONLY`），识别 `GOOD_TO_BAD` / `BAD_TO_GOOD` 非单调区段与证据缺口，计算最小基数（cardinality = 2）冲突证据对与确定性主证据。
+- 实现确定性 P1/P2/P3 复测建议（独立于原 `next` 二分选点）：完整遵循 `may_retry=false`、`attempt_limit`、`max_observations`（按含撤回在内的历史记录总数计）与 `max_steps` 预算阻断，P2 端点计算独立于展示列表 `witness_limit` 截断。
+- 新增 CLI 命令 `faulttrail analyze`（支持 `--json` / `--markdown` / `--out`）与 `faulttrail retest`（支持 `--json`），以及双后端 `examples/conflict_analysis`。
+- 新增独立暴力参考模型（`crosscheck/`），通过 3,905 组全状态空间穷举（含 780 组子集验证）、120 组冲突扩展、140 组分层复测交叉验证与 10,000 条观察（25,000,000 对）压力测试。
+
+### 浏览器 Wasm 引擎与可视化调查工作台（Phase 4A / 4B）
+- 新增纯 MoonBit 共享协议包 `bridge/` 与 `--target wasm` 外部库入口 `cmd/web/`（零外部导入，导出 `memory` 与 28 个有界字节暂存/操作函数），与 CLI 共享 `outcome_json` 序列化。
+- 新增原生 HTML/CSS/ES Modules 浏览器薄桥接（`web/bridge.js`）与纯本地可视化调查工作台（`web/index.html`、`web/render_workbench.js`、`web/app.js`、`web/styles.css`），涵盖提交调查时间轴、最小冲突证据双记录联动、非单调区段、复测建议与封存前后对照五大模块，内置 7 组真实 CLI 生成的合成演示夹具。
+- 新增零第三方 npm 依赖的构建、回环静态服务与真实 Chrome CDP 自动化验证脚本（`scripts/build_web.mjs`、`serve_web.mjs`、`wasm_cli_parity.mjs`、`browser_regression.mjs`、`workbench_regression.mjs`），验证 50 项 Wasm/CLI 一致性、双向封存互操作、30 项非法/边界输入、100 轮压测、异步竞态与 6 组精确核验矩阵。
+
+## 0.1.0（历史已发布基线，提交 `fa12873`）
+
+- 线性提交序列 `version/`（顺序绑定、去重校验、FNV-1a 64 摘要）。
+- 单调回归定位引擎 `engine/`（`Passed`/`Failed`/`BuildFailed`/`TimedOut`/`Skipped`/`Undetermined` 映射、候选区间收缩、二分选点、六类 `Outcome`、步数/观察数/尝试次数预算）。
+- 追加式调查会话 `session/` 与磁盘格式 `sessionfile/`（事件日志、撤销 `retract` 保留历史、快照与严格重放校验）。
+- 只读 Git `first-parent` 区间导入 `gitimport/` 与 `gitio/`。
+- Node.js 磁盘 CLI `cmd/faulttrail/`（`start`、`record`、`retract`、`next`、`explain`、`replay`、`export`）。
+- 独立穷举参考模型 `reference/`、交叉验证测试 `crosscheck/` 以及 `examples/first_parent`、`examples/git_import`。

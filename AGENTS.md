@@ -12,10 +12,16 @@
 | `sessionfile/` | 磁盘格式：编码、逐项校验、应用级上限（无 IO） |
 | `seal/` | 证据封存与核验：规范 JSON 编码、SHA-256 分区/总摘要、基线重放、细粒度差异与三层核验（双后端纯 MoonBit，无 IO） |
 | `analysis/` | 只读矛盾证据与非单调分析：逐提交分布、非单调区段、最小冲突证据、确定性复测建议与 JSON/Markdown 报告（双后端纯 MoonBit，无 IO） |
+| `bridge/` | 浏览器与 CLI 共享纯 MoonBit 协议适配层（`outcome_json`、退出码映射与有界字节入口，双后端无 IO） |
 | `gitimport/` | 区间规划：first-parent 列表与起止端点的校验（无 IO、无 Git 调用） |
+| `gitio/` | 只读 Git 调用封装（`rev-parse --verify` 与 `rev-list --first-parent`，`supported_targets = "js"`） |
 | `cmd/faulttrail/` | 命令行：参数、退出码（0–8）、独占防覆盖写入、陈旧 revision 检测、`seal`/`verify`/`analyze`/`retest` |
+| `cmd/web/` | MoonBit `--target wasm` 外部库入口（`foreign_library`，零导入，导出 `memory` 与 28 个字节暂存/操作函数） |
+| `web/` | 原生 HTML/CSS/ES Modules 浏览器薄桥接、可视化调查工作台与 CLI 生成的合成夹具 |
+| `scripts/` | 静态工作台构建、本机回环服务、真实 Chrome Wasm/CLI 一致性、浏览器回归、工作台回归与文档冒烟脚本 |
+| `docs/screenshots/` | 真实 Chrome 采集的正式工作台截图 |
 | `reference/` | 独立的穷举参考模型，只用于对照，不得被产品代码调用 |
-| `crosscheck/` | 白盒对照测试：穷举、随机、场景、预算、重放、分析参考模型 3905 组穷举与 10000 条压力验证 |
+| `crosscheck/` | 白盒对照测试：穷举、随机、场景、预算、重放、分析与复测参考模型 3905 组穷举、140 组分层复测与 10000 条压力验证 |
 | `examples/first_parent/` | 可运行示例 + 真实 `git log --first-parent` 夹具 |
 | `examples/seal_verify/` | 双后端（JS/Wasm）封存、篡改定位与 36 组对照示例 |
 | `examples/conflict_analysis/` | 双后端（JS/Wasm）矛盾证据分析、复测建议与 10000 条压力示例 |
@@ -82,8 +88,8 @@ attempt 等于 `1 + 活动记录数`、位置合法、`Retracted` 目标存在�
   独占创建（`wx`），不得采用会无条件覆盖目标的 `rename` 发布报告。
 - 文件里不存自由备注；命令层不提供备注参数。要加备注必须先设计显式字段与
   导出时删除的开关。
-- 退出码是对外契约（0/1/2/3/4/5/6），改动会破坏脚本调用方；新增状态要同时改
-  README、`CLI与会话格式-2026-11-17.md` 与测试。
+- 退出码是对外契约（0–8），改动会破坏脚本调用方与浏览器桥接协议；新增状态要同时改
+  README、`bridge/` 与测试。
 - 命令包声明 `supported_targets = "js"`；不要因为核心在 Wasm 通过就宣称 CLI 可在
   Wasm 运行。
 
