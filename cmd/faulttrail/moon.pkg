@@ -1,6 +1,7 @@
 import {
   "WENwenZU/faulttrail/engine",
   "WENwenZU/faulttrail/gitio",
+  "WENwenZU/faulttrail/seal",
   "WENwenZU/faulttrail/session",
   "WENwenZU/faulttrail/sessionfile",
   "WENwenZU/faulttrail/version",

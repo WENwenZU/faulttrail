@@ -39,6 +39,12 @@ const EXIT_CONFLICT : Int32 = 5
 const EXIT_BUDGET : Int32 = 6
 
 ///|
+const EXIT_MISMATCH : Int32 = 7
+
+///|
+const EXIT_UNSUPPORTED : Int32 = 8
+
+///|
 fn usage_text() -> String {
   let out = StringBuilder::StringBuilder()
   out.write_string(
@@ -74,6 +80,15 @@ fn usage_text() -> String {
   out.write_string(
     "  faulttrail export  --session <session-file> [--out <report.md>]\n",
   )
+  out.write_string(
+    "  faulttrail seal    --session <session-file> --out <seal.json>\n",
+  )
+  out.write_string(
+    "  faulttrail verify  --session <session-file> --seal <seal.json>\n",
+  )
+  out.write_string(
+    "                     [--expected-sha256 <64-hex>] [--json]\n",
+  )
   out.write_string("  faulttrail help | --help | -h\n")
   out.write_string("\n")
   out.write_string("notes:\n")
@@ -101,6 +116,18 @@ fn usage_text() -> String {
     "    refuses to overwrite the session file or any existing file or directory.\n",
   )
   out.write_string(
+    "  - seal creates a canonical SHA-256 manifest via exclusive creation and\n",
+  )
+  out.write_string(
+    "    refuses to overwrite the session file or any existing file or directory.\n",
+  )
+  out.write_string(
+    "  - verify is read-only; pass --expected-sha256 to anchor against an\n",
+  )
+  out.write_string(
+    "    independently stored digest, and --json for single-line JSON output.\n",
+  )
+  out.write_string(
     "  - session saves write to a sibling temporary file first so a failed save\n",
   )
   out.write_string(
@@ -108,10 +135,16 @@ fn usage_text() -> String {
   )
   out.write_string("\n")
   out.write_string(
-    "exit codes: 0 ok (next: suggestion or located), 1 input/io, 2 usage,\n",
+    "exit codes: 0 ok (next: suggestion or located; verify: all checks pass),\n",
   )
   out.write_string(
-    "            3 insufficient, 4 ambiguous, 5 conflict, 6 budget\n",
+    "            1 input/io/invalid, 2 usage, 3 insufficient, 4 ambiguous,\n",
+  )
+  out.write_string(
+    "            5 conflict, 6 budget, 7 verify mismatch/changed,\n",
+  )
+  out.write_string(
+    "            8 unsupported version/algorithm or incomplete verify\n",
   )
   out.write_string(
     "            (explain exits 0 once the session file reads; use next for state)\n",
@@ -777,6 +810,228 @@ fn write_report(
 }
 
 ///|
+fn cmd_seal(args : Array[String]) -> Int32 {
+  let parsed = match parse_options(args, ["session", "out"], []) {
+    Err(error) => {
+      println("error: \{error}")
+      return EXIT_USAGE
+    }
+    Ok(parsed) => parsed
+  }
+  let session_path = match required(parsed, "session") {
+    Err(error) => {
+      println("error: \{error}")
+      return EXIT_USAGE
+    }
+    Ok(value) => value
+  }
+  let out_path = match required(parsed, "out") {
+    Err(error) => {
+      println("error: \{error}")
+      return EXIT_USAGE
+    }
+    Ok(value) => value
+  }
+  let file = match load(session_path) {
+    Err(error) => {
+      println("error: \{error}")
+      return EXIT_INPUT
+    }
+    Ok(file) => file
+  }
+  let raw_sha = match
+    read_bytes_bounded(
+      session_path,
+      @sessionfile.MAX_FILE_BYTES,
+      "session file",
+    ) {
+    Ok(bytes) => Some(@seal.sha256_bytes(bytes))
+    Err(error) => {
+      println("error: \{error}")
+      return EXIT_INPUT
+    }
+  }
+  let manifest = match
+    @seal.create_seal_from_session_file(file, raw_session_sha256=raw_sha) {
+    Ok(m) => m
+    Err(error) => {
+      println("error: \{error.message()}")
+      return EXIT_INPUT
+    }
+  }
+  let encoded = @seal.encode_manifest(manifest)
+  match write_report(session_path, out_path, encoded) {
+    Err(error) => {
+      println("error: \{error}")
+      EXIT_INPUT
+    }
+    Ok(_) => {
+      println("seal: \{out_path}")
+      println("seal_sha256: \{manifest.digests.seal_sha256}")
+      println("events: \{manifest.events.length()}")
+      println("outcome: \{@seal.sealed_outcome_summary(manifest.outcome)}")
+      println(
+        "note: save seal_sha256 in an independent trusted location to detect joint replacement",
+      )
+      EXIT_OK
+    }
+  }
+}
+
+///|
+fn bool_opt_text(v : Bool?) -> String {
+  match v {
+    Some(true) => "ok"
+    Some(false) => "mismatch"
+    None => "unavailable"
+  }
+}
+
+///|
+fn outcome_opt_text(v : @seal.SealedOutcome?) -> String {
+  match v {
+    Some(o) => @seal.sealed_outcome_summary(o)
+    None => "unavailable"
+  }
+}
+
+///|
+fn print_verify_report(report : @seal.VerifyReport) -> Unit {
+  println("status: \{report.status.code()}")
+  println("layer1.integrity:")
+  println("  manifest_valid: \{report.integrity.manifest_valid}")
+  println(
+    "  digests: sequence=\{bool_opt_text(report.integrity.sequence_digest_ok)} rules=\{bool_opt_text(report.integrity.rules_digest_ok)} events=\{bool_opt_text(report.integrity.events_digest_ok)} outcome=\{bool_opt_text(report.integrity.outcome_digest_ok)} seal=\{bool_opt_text(report.integrity.seal_digest_ok)}",
+  )
+  println("  expected_anchor: \{report.integrity.expected_anchor.code()}")
+  println("  session_valid: \{report.integrity.session_valid}")
+  println(
+    "  session_matches_seal: \{bool_opt_text(report.integrity.session_matches_seal)}",
+  )
+  match report.integrity.recomputed_seal_sha256 {
+    Some(h) => println("  seal_sha256: \{h}")
+    None => ()
+  }
+  println("layer2.replay:")
+  println("  baseline_trusted: \{report.replay.baseline_trusted}")
+  println(
+    "  baseline_replay_consistent: \{bool_opt_text(report.replay.baseline_replay_consistent)}",
+  )
+  println("  sealed_outcome: \{outcome_opt_text(report.replay.sealed_outcome)}")
+  println(
+    "  baseline_replayed_outcome: \{outcome_opt_text(report.replay.baseline_replayed_outcome)}",
+  )
+  println(
+    "  current_outcome: \{outcome_opt_text(report.replay.current_outcome)}",
+  )
+  println(
+    "  outcome_changed: \{match report.replay.outcome_changed { Some(true) => "true"; Some(false) => "false"; None => "unavailable" }}",
+  )
+  println("layer3.provenance: \{report.provenance}")
+  println(
+    "diffs: \{report.diffs.length()} (truncated=\{report.diff_truncated})",
+  )
+  for d in report.diffs {
+    let mut line = "  [\{d.kind.code()}] (\{d.section}) \{d.detail}"
+    match d.field {
+      Some(f) =>
+        match (d.old_value, d.new_value) {
+          (Some(ov), Some(nv)) =>
+            line = "\{line} [field=\{f}, old=\{ov}, new=\{nv}]"
+          _ => ()
+        }
+      None => ()
+    }
+    println(line)
+  }
+}
+
+///|
+fn verify_status_exit(status : @seal.VerifyStatus) -> Int32 {
+  match status {
+    @seal.Verified => EXIT_OK
+    @seal.ChangedOrMismatch => EXIT_MISMATCH
+    @seal.InvalidInput => EXIT_INPUT
+    @seal.UnsupportedOrIncomplete => EXIT_UNSUPPORTED
+  }
+}
+
+///|
+fn cmd_verify(args : Array[String]) -> Int32 {
+  let parsed = match
+    parse_options(args, ["session", "seal", "expected-sha256"], ["json"]) {
+    Err(error) => {
+      println("error: \{error}")
+      return EXIT_USAGE
+    }
+    Ok(parsed) => parsed
+  }
+  let session_path = match required(parsed, "session") {
+    Err(error) => {
+      println("error: \{error}")
+      return EXIT_USAGE
+    }
+    Ok(value) => value
+  }
+  let seal_path = match required(parsed, "seal") {
+    Err(error) => {
+      println("error: \{error}")
+      return EXIT_USAGE
+    }
+    Ok(value) => value
+  }
+  let expected_sha256 : String? = match parsed.values.get("expected-sha256") {
+    None => None
+    Some(raw) =>
+      match @seal.normalize_expected_sha256(raw) {
+        Ok(norm) => Some(norm)
+        Err(error) => {
+          println("error: \{error}")
+          return EXIT_USAGE
+        }
+      }
+  }
+  let as_json = match parsed.flags.get("json") {
+    Some(_) => true
+    None => false
+  }
+  let manifest_bytes = match
+    read_bytes_bounded(seal_path, @seal.MAX_MANIFEST_BYTES, "seal manifest") {
+    Ok(bytes) => bytes
+    Err(error) => {
+      println("error: \{error}")
+      return EXIT_INPUT
+    }
+  }
+  let session_bytes = match
+    read_bytes_bounded(
+      session_path,
+      @sessionfile.MAX_FILE_BYTES,
+      "session file",
+    ) {
+    Ok(bytes) => bytes
+    Err(error) => {
+      println("error: \{error}")
+      return EXIT_INPUT
+    }
+  }
+  let session_text = match @seal.decode_utf8_strict(session_bytes) {
+    Ok(text) => text
+    Err(detail) => {
+      println("error: session file is not valid UTF-8: \{detail}")
+      return EXIT_INPUT
+    }
+  }
+  let report = @seal.verify_raw(manifest_bytes, session_text, expected_sha256~)
+  if as_json {
+    println(@seal.verify_report_json(report))
+  } else {
+    print_verify_report(report)
+  }
+  verify_status_exit(report.status)
+}
+
+///|
 fn dispatch(command : String, args : Array[String]) -> Int32 {
   match command {
     "start" => cmd_start(args)
@@ -786,6 +1041,8 @@ fn dispatch(command : String, args : Array[String]) -> Int32 {
     "explain" => cmd_explain(args)
     "replay" => cmd_replay(args)
     "export" => cmd_export(args)
+    "seal" => cmd_seal(args)
+    "verify" => cmd_verify(args)
     "help" | "--help" | "-h" => {
       usage()
       EXIT_OK

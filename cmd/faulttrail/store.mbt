@@ -238,6 +238,29 @@ fn read_text(path : String) -> Result[String, String] {
 }
 
 ///|
+fn read_bytes_bounded(
+  path : String,
+  max_bytes : Int32,
+  label : String,
+) -> Result[Bytes, String] {
+  if !exists(path) {
+    return Err("\{label} not found: \{path}")
+  }
+  let size = size_checked(stat_sync, path)
+  if size < 0 {
+    return Err("cannot read \{path}")
+  }
+  if size > max_bytes {
+    return Err(
+      "\{label} is \{size} bytes, above the application limit of \{max_bytes}",
+    )
+  }
+  Ok(@fs.read_file_to_bytes(path)) catch {
+    _ => Err("cannot read \{path}")
+  }
+}
+
+///|
 fn exists(path : String) -> Bool {
   @fs.path_exists(path)
 }

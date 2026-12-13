@@ -78,6 +78,13 @@ test "help entrypoints (help, --help, -h) all succeed and list all implemented o
   assert_true(
     text.contains("export  --session <session-file> [--out <report.md>]"),
   )
+  assert_true(
+    text.contains("seal    --session <session-file> --out <seal.json>"),
+  )
+  assert_true(
+    text.contains("verify  --session <session-file> --seal <seal.json>"),
+  )
+  assert_true(text.contains("--expected-sha256"))
   assert_true(text.contains("help | --help | -h"))
   assert_true(text.contains("mutually exclusive"))
   assert_true(text.contains("first-parent"))
@@ -85,12 +92,14 @@ test "help entrypoints (help, --help, -h) all succeed and list all implemented o
   assert_true(text.contains("refuses to overwrite"))
   assert_true(text.contains("JS only"))
   assert_true(text.contains("0 ok"))
-  assert_true(text.contains("1 input/io"))
+  assert_true(text.contains("1 input/io/invalid"))
   assert_true(text.contains("2 usage"))
   assert_true(text.contains("3 insufficient"))
   assert_true(text.contains("4 ambiguous"))
   assert_true(text.contains("5 conflict"))
   assert_true(text.contains("6 budget"))
+  assert_true(text.contains("7 verify mismatch/changed"))
+  assert_true(text.contains("8 unsupported"))
   assert_true(text.contains("explain exits 0"))
 }
 
