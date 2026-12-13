@@ -1,7 +1,17 @@
-// FaultTrail Phase 4A minimal verification console.
-// Strictly uses safe textContent DOM updates (zero innerHTML with untrusted data),
-// raw File.arrayBuffer() bytes, monotonic request tokens for race safety, and
-// real MoonBit Wasm outputs via ./bridge.js.
+// FaultTrail Phase 4A.1 verification console.
+//
+// State-management invariants:
+//   1. Independent per-slot async generation counters (`sessionSeq`, `manifestSeq`,
+//      `fixtureSeq`) plus `resetEpoch` and `engineEpoch` prevent cross-slot
+//      cancellation and stale async overwrites.
+//   2. Anchor source tracking (`NONE` | `DEMO` | `USER`) isolates built-in demo
+//      anchors from user files without ever silently clearing user-entered
+//      anchors or auto-filling from an imported manifest.
+//   3. Verification state (`lastVerifyJsonBytes`, `lastVerifyDigestKey`, and UI
+//      verify display) is immediately invalidated whenever session bytes,
+//      manifest bytes, expected SHA-256 input, reset epoch, or engine epoch
+//      changes — without discarding still-valid session/analysis/seal outputs
+//      when only the manifest or anchor changes.
 
 import {
   FaultTrailWasmBridge,
@@ -13,18 +23,38 @@ const bridge = new FaultTrailWasmBridge();
 window.__FAULTTRAIL_BRIDGE__ = bridge;
 
 const state = {
-  requestSeq: 0,
+  // Independent concurrency & lifecycle epochs
+  sessionSeq: 0,
+  manifestSeq: 0,
+  fixtureSeq: 0,
+  resetEpoch: 0,
+  engineEpoch: 0,
+
+  sessionPending: false,
+  manifestPending: false,
+  fixturePending: false,
+
+  // Anchor source isolation: "NONE" | "DEMO" | "USER"
+  anchorSource: "NONE",
+  activeFixtureId: null,
+
   buildManifest: null,
   fixtures: [],
+
+  // Current input bytes
   sessionBytes: null,
   sessionName: null,
   sessionValidated: false,
   manifestBytes: null,
   manifestName: null,
+
+  // Derived raw byte caches (exact Wasm UTF-8 outputs)
+  lastOperation: null,
   lastSealRawBytes: null,
   lastAnalysisJsonBytes: null,
   lastAnalysisMdBytes: null,
   lastVerifyJsonBytes: null,
+  lastVerifyEpochKey: null,
   activeBlobUrls: [],
 };
 
@@ -100,24 +130,96 @@ function clearError() {
   el.errorBox.classList.remove("visible");
 }
 
-function clearDerivedOutputs() {
+function currentVerifyKey() {
+  return `${state.resetEpoch}:${state.engineEpoch}:${state.sessionSeq}:${state.manifestSeq}:${el.inputExpectedSha.value.trim()}`;
+}
+
+function invalidateVerifyState(reasonText) {
   revokeAllBlobUrls();
+  state.lastVerifyJsonBytes = null;
+  state.lastVerifyEpochKey = null;
+  if (state.lastOperation === "verify") {
+    state.lastOperation = null;
+    el.rawOutput.textContent = reasonText || "Verification invalidated; run Verify Seal for current inputs.";
+    renderKvGrid(el.summaryGrid, [
+      ["Operation", "verify"],
+      ["Verify Status", "STALE_OR_PENDING"],
+      ["Anchor Source", state.anchorSource],
+      ["Reason", reasonText || "Inputs changed since last verification"],
+    ]);
+  }
+  updateControls();
+}
+
+function clearAllDerivedOutputs(reasonText) {
+  revokeAllBlobUrls();
+  state.lastOperation = null;
   state.lastSealRawBytes = null;
   state.lastAnalysisJsonBytes = null;
   state.lastAnalysisMdBytes = null;
   state.lastVerifyJsonBytes = null;
-  el.rawOutput.textContent = "No operation executed yet.";
+  state.lastVerifyEpochKey = null;
+  el.rawOutput.textContent = reasonText || "No operation executed yet.";
   el.markdownOutput.textContent = "Run Analyze to generate Markdown report.";
   clearElement(el.summaryGrid);
-  updateDownloadButtons();
+  updateControls();
 }
 
-function updateDownloadButtons() {
-  el.dlSession.disabled = !(state.sessionValidated && state.sessionBytes);
-  el.dlSeal.disabled = !state.lastSealRawBytes;
-  el.dlAnalysisJson.disabled = !state.lastAnalysisJsonBytes;
-  el.dlAnalysisMd.disabled = !state.lastAnalysisMdBytes;
-  el.dlVerifyJson.disabled = !state.lastVerifyJsonBytes;
+function clearDemoContextOnLocalInput() {
+  const hadDemoAnchor = state.anchorSource === "DEMO";
+  state.activeFixtureId = null;
+  el.fixtureSelect.value = "";
+  if (hadDemoAnchor) {
+    el.inputExpectedSha.value = "";
+    state.anchorSource = "NONE";
+    el.fixtureDesc.textContent =
+      "Switched to local file input: cleared previous demo fixture anchor (expected_anchor is now NOT_PROVIDED unless you enter one).";
+  } else {
+    el.fixtureDesc.textContent = "";
+  }
+}
+
+function updateControls() {
+  const ready = bridge.getStatus().initialized;
+  const sessionBlocked = !ready || state.sessionPending || state.fixturePending;
+  const verifyBlocked = sessionBlocked || state.manifestPending;
+
+  el.btnInspect.disabled = sessionBlocked;
+  el.btnNext.disabled = sessionBlocked;
+  el.btnAnalyze.disabled = sessionBlocked;
+  el.btnRetest.disabled = sessionBlocked;
+  el.btnSeal.disabled = sessionBlocked;
+  el.btnVerify.disabled = verifyBlocked;
+  el.btnRunAll.disabled = verifyBlocked;
+
+  el.dlSession.disabled = !(
+    !state.sessionPending &&
+    !state.fixturePending &&
+    state.sessionValidated &&
+    state.sessionBytes
+  );
+  el.dlSeal.disabled = !(
+    !state.sessionPending &&
+    !state.fixturePending &&
+    state.lastSealRawBytes
+  );
+  el.dlAnalysisJson.disabled = !(
+    !state.sessionPending &&
+    !state.fixturePending &&
+    state.lastAnalysisJsonBytes
+  );
+  el.dlAnalysisMd.disabled = !(
+    !state.sessionPending &&
+    !state.fixturePending &&
+    state.lastAnalysisMdBytes
+  );
+  const verifyFresh =
+    !state.sessionPending &&
+    !state.manifestPending &&
+    !state.fixturePending &&
+    Boolean(state.lastVerifyJsonBytes) &&
+    state.lastVerifyEpochKey === currentVerifyKey();
+  el.dlVerifyJson.disabled = !verifyFresh;
 }
 
 function setEngineBadge(kind, text) {
@@ -137,6 +239,7 @@ function renderEngineInfo() {
     ["Wasm Call Count", String(st.wasmCallCount)],
     ["Linear Memory Pages", String(st.memoryPages)],
     ["Exports Count", String(st.exports.length)],
+    ["Anchor Source", state.anchorSource],
     ["moonc Version", bm ? bm.moonc_version : "n/a"],
     ["Wasm SHA-256", bm ? bm.wasm_sha256 : "n/a"],
   ];
@@ -157,20 +260,32 @@ function triggerDownload(bytes, filename, mimeType) {
 }
 
 async function initAll() {
+  state.engineEpoch += 1;
+  state.sessionPending = false;
+  state.manifestPending = false;
+  state.fixturePending = false;
   clearError();
+  clearAllDerivedOutputs("Engine re-initializing; previous outputs cleared.");
   setEngineBadge("warn", "INITIALIZING");
   el.engineSummary.textContent = "Loading ./faulttrail.wasm...";
+  const myEngineEpoch = state.engineEpoch;
+
   try {
     const bmResp = await fetch("./build-manifest.json", { cache: "no-store" });
-    if (bmResp.ok) {
+    if (bmResp.ok && myEngineEpoch === state.engineEpoch) {
       state.buildManifest = await bmResp.json();
     }
   } catch (_) {
-    state.buildManifest = null;
+    if (myEngineEpoch === state.engineEpoch) {
+      state.buildManifest = null;
+    }
   }
 
   const initRes = await bridge.initEngine({ wasmUrl: "./faulttrail.wasm" });
+  if (myEngineEpoch !== state.engineEpoch) return;
   renderEngineInfo();
+  updateControls();
+
   if (!initRes.ok) {
     setEngineBadge("err", "ENGINE UNAVAILABLE");
     el.engineSummary.textContent = initRes.error ? initRes.error.message : "Wasm init failed";
@@ -182,7 +297,7 @@ async function initAll() {
 
   try {
     const fxResp = await fetch("./fixtures/index.json", { cache: "no-store" });
-    if (fxResp.ok) {
+    if (fxResp.ok && myEngineEpoch === state.engineEpoch) {
       const fxData = await fxResp.json();
       state.fixtures = Array.isArray(fxData.fixtures) ? fxData.fixtures : [];
       clearElement(el.fixtureSelect);
@@ -208,27 +323,62 @@ async function loadSelectedFixture() {
   const fx = state.fixtures.find((f) => f.id === id);
   if (!fx) return;
 
-  const seq = ++state.requestSeq;
-  clearError();
-  clearDerivedOutputs();
+  const myFixtureSeq = ++state.fixtureSeq;
+  const mySessionSeq = ++state.sessionSeq;
+  const myManifestSeq = ++state.manifestSeq;
+  const myResetEpoch = state.resetEpoch;
+  const myEngineEpoch = state.engineEpoch;
+
+  state.fixturePending = true;
+  state.sessionPending = true;
+  state.manifestPending = Boolean(fx.seal_path);
   state.sessionValidated = false;
-  el.fixtureDesc.textContent = fx.description;
+  state.sessionBytes = null;
+  state.sessionName = null;
+  state.manifestBytes = null;
+  state.manifestName = null;
+  state.activeFixtureId = null;
+
+  clearError();
+  clearAllDerivedOutputs(`Loading synthetic fixture ${fx.id}...`);
+  el.fixtureDesc.textContent = `Loading ${fx.title}...`;
+  el.sessionFileStatus.textContent = `Loading ${fx.id}.session...`;
+  el.manifestFileStatus.textContent = fx.seal_path
+    ? `Loading ${fx.id}.seal.json...`
+    : "No seal manifest in fixture";
+  updateControls();
+
+  const isCurrent = () =>
+    myFixtureSeq === state.fixtureSeq &&
+    mySessionSeq === state.sessionSeq &&
+    myManifestSeq === state.manifestSeq &&
+    myResetEpoch === state.resetEpoch &&
+    myEngineEpoch === state.engineEpoch;
 
   try {
     const sResp = await fetch(fx.session_path, { cache: "no-store" });
     if (!sResp.ok) throw new Error(`HTTP ${sResp.status} loading ${fx.session_path}`);
     const sBytes = new Uint8Array(await sResp.arrayBuffer());
-    if (seq !== state.requestSeq) return;
+    if (!isCurrent()) return;
 
+    let mBytes = null;
+    if (fx.seal_path) {
+      const mResp = await fetch(fx.seal_path, { cache: "no-store" });
+      if (!mResp.ok) throw new Error(`HTTP ${mResp.status} loading ${fx.seal_path}`);
+      mBytes = new Uint8Array(await mResp.arrayBuffer());
+      if (!isCurrent()) return;
+    }
+
+    // Atomic commit of fixture session + manifest + demo anchor
+    state.fixturePending = false;
+    state.sessionPending = false;
+    state.manifestPending = false;
+    state.activeFixtureId = fx.id;
     state.sessionBytes = sBytes;
     state.sessionName = `${fx.id}.session`;
     el.sessionFileStatus.textContent = `${state.sessionName} (${sBytes.byteLength} bytes)`;
 
-    if (fx.seal_path) {
-      const mResp = await fetch(fx.seal_path, { cache: "no-store" });
-      if (!mResp.ok) throw new Error(`HTTP ${mResp.status} loading ${fx.seal_path}`);
-      const mBytes = new Uint8Array(await mResp.arrayBuffer());
-      if (seq !== state.requestSeq) return;
+    if (mBytes) {
       state.manifestBytes = mBytes;
       state.manifestName = `${fx.id}.seal.json`;
       el.manifestFileStatus.textContent = `${state.manifestName} (${mBytes.byteLength} bytes)`;
@@ -238,74 +388,157 @@ async function loadSelectedFixture() {
       el.manifestFileStatus.textContent = "No seal manifest in fixture";
     }
 
-    // Demo fixture explicitly loads its pre-saved independent demo anchor
-    el.inputExpectedSha.value = fx.demo_expected_sha256 || "";
+    if (fx.demo_expected_sha256) {
+      el.inputExpectedSha.value = fx.demo_expected_sha256;
+      state.anchorSource = "DEMO";
+    } else {
+      el.inputExpectedSha.value = "";
+      state.anchorSource = "NONE";
+    }
+    el.fixtureDesc.textContent = fx.description;
+    updateControls();
     runInspect();
   } catch (err) {
-    if (seq !== state.requestSeq) return;
+    if (!isCurrent()) return;
+    state.fixturePending = false;
+    state.sessionPending = false;
+    state.manifestPending = false;
+    state.sessionBytes = null;
+    state.sessionName = null;
+    state.manifestBytes = null;
+    state.manifestName = null;
+    state.activeFixtureId = null;
+    el.sessionFileStatus.textContent = "Fixture load failed";
+    el.manifestFileStatus.textContent = "Fixture load failed";
+    clearAllDerivedOutputs("Fixture load failed; no partial state retained.");
     showError(`[network/FIXTURE_LOAD_ERROR] ${err && err.message ? err.message : err}`);
+    updateControls();
   }
 }
 
 async function handleSessionFileChange(evt) {
   const file = evt.target.files && evt.target.files[0];
   if (!file) return;
-  const seq = ++state.requestSeq;
+
+  // Cancel any in-flight fixture load without touching the manifest slot
+  state.fixtureSeq += 1;
+  state.fixturePending = false;
+  const mySessionSeq = ++state.sessionSeq;
+  const myResetEpoch = state.resetEpoch;
+  const myEngineEpoch = state.engineEpoch;
+
+  clearDemoContextOnLocalInput();
   clearError();
-  clearDerivedOutputs();
+  state.sessionPending = true;
   state.sessionValidated = false;
+  state.sessionBytes = null;
+  state.sessionName = null;
+  clearAllDerivedOutputs(`Reading local session ${file.name || "file"}...`);
+  el.sessionFileStatus.textContent = `Loading ${file.name || "session"}...`;
+  updateControls();
+
+  const isCurrent = () =>
+    mySessionSeq === state.sessionSeq &&
+    myResetEpoch === state.resetEpoch &&
+    myEngineEpoch === state.engineEpoch;
 
   if (file.size > MAX_SESSION_BYTES) {
-    state.sessionBytes = null;
-    state.sessionName = null;
+    state.sessionPending = false;
     el.sessionFileStatus.textContent = `Rejected: ${file.size} bytes > ${MAX_SESSION_BYTES}`;
     showError(
       `[validation/SESSION_TOO_LARGE] session file is ${file.size} bytes, above the application limit of ${MAX_SESSION_BYTES}`
     );
-    updateDownloadButtons();
+    updateControls();
     return;
   }
 
   try {
     const buf = await file.arrayBuffer();
-    if (seq !== state.requestSeq) return;
+    if (!isCurrent()) return;
+    state.sessionPending = false;
     state.sessionBytes = new Uint8Array(buf);
     state.sessionName = file.name || "investigation.session";
     el.sessionFileStatus.textContent = `${state.sessionName} (${state.sessionBytes.byteLength} bytes)`;
+    updateControls();
     runInspect();
   } catch (err) {
-    if (seq !== state.requestSeq) return;
+    if (!isCurrent()) return;
+    state.sessionPending = false;
+    state.sessionBytes = null;
+    state.sessionName = null;
+    state.sessionValidated = false;
+    el.sessionFileStatus.textContent = `Read failed: ${file.name || "session"}`;
+    clearAllDerivedOutputs("Session file read failed.");
     showError(`[file_api/READ_ERROR] ${err && err.message ? err.message : err}`);
+    updateControls();
   }
 }
 
 async function handleManifestFileChange(evt) {
   const file = evt.target.files && evt.target.files[0];
   if (!file) return;
-  const seq = ++state.requestSeq;
+
+  // Cancel any in-flight fixture load without touching the session slot
+  state.fixtureSeq += 1;
+  state.fixturePending = false;
+  const myManifestSeq = ++state.manifestSeq;
+  const myResetEpoch = state.resetEpoch;
+  const myEngineEpoch = state.engineEpoch;
+
+  clearDemoContextOnLocalInput();
   clearError();
+  state.manifestPending = true;
+  state.manifestBytes = null;
+  state.manifestName = null;
+  el.manifestFileStatus.textContent = `Loading ${file.name || "manifest"}...`;
+  // Immediately invalidate ONLY verification state; preserve valid session/analysis/seal exports
+  invalidateVerifyState(`Loading seal manifest ${file.name || "file"}; previous verification cleared.`);
+
+  const isCurrent = () =>
+    myManifestSeq === state.manifestSeq &&
+    myResetEpoch === state.resetEpoch &&
+    myEngineEpoch === state.engineEpoch;
 
   if (file.size > MAX_MANIFEST_BYTES) {
-    state.manifestBytes = null;
-    state.manifestName = null;
+    state.manifestPending = false;
     el.manifestFileStatus.textContent = `Rejected: ${file.size} bytes > ${MAX_MANIFEST_BYTES}`;
+    invalidateVerifyState("Seal manifest exceeded size limit; previous verification cleared.");
     showError(
       `[validation/MANIFEST_TOO_LARGE] seal manifest is ${file.size} bytes, above the application limit of ${MAX_MANIFEST_BYTES}`
     );
+    updateControls();
     return;
   }
 
   try {
     const buf = await file.arrayBuffer();
-    if (seq !== state.requestSeq) return;
+    if (!isCurrent()) return;
+    state.manifestPending = false;
     state.manifestBytes = new Uint8Array(buf);
     state.manifestName = file.name || "investigation.seal.json";
     el.manifestFileStatus.textContent = `${state.manifestName} (${state.manifestBytes.byteLength} bytes)`;
     // IMPORTANT: Never auto-fill expectedSha256 from imported manifest!
+    invalidateVerifyState(
+      `Loaded ${state.manifestName} (${state.manifestBytes.byteLength} bytes). Click Verify Seal to verify against current session.`
+    );
+    updateControls();
   } catch (err) {
-    if (seq !== state.requestSeq) return;
+    if (!isCurrent()) return;
+    state.manifestPending = false;
+    state.manifestBytes = null;
+    state.manifestName = null;
+    el.manifestFileStatus.textContent = `Read failed: ${file.name || "manifest"}`;
+    invalidateVerifyState("Seal manifest read failed; previous verification cleared.");
     showError(`[file_api/READ_ERROR] ${err && err.message ? err.message : err}`);
+    updateControls();
   }
+}
+
+function handleExpectedShaInput() {
+  const trimmed = el.inputExpectedSha.value.trim();
+  state.anchorSource = trimmed.length === 0 ? "NONE" : "USER";
+  invalidateVerifyState("Expected SHA-256 input changed; run Verify Seal to re-verify.");
+  renderEngineInfo();
 }
 
 function renderEnvelope(env, summaryRows) {
@@ -328,14 +561,24 @@ function renderEnvelope(env, summaryRows) {
   renderKvGrid(el.summaryGrid, summaryRows);
 }
 
-function runInspect() {
+function ensureSessionReady(opName) {
+  if (state.sessionPending || state.fixturePending) {
+    showError(`[ui/INPUT_PENDING] Session input is still loading; cannot run ${opName}.`);
+    return false;
+  }
   if (!state.sessionBytes) {
     showError("[ui/NO_SESSION] Load a fixture or local session file first.");
-    return null;
+    return false;
   }
+  return true;
+}
+
+function runInspect() {
+  if (!ensureSessionReady("inspect")) return null;
   const env = bridge.inspectSession(state.sessionBytes);
+  state.lastOperation = "inspect";
   state.sessionValidated = Boolean(env.ok);
-  updateDownloadButtons();
+  updateControls();
   const r = env.result || {};
   renderEnvelope(env, [
     ["Operation", "inspect"],
@@ -351,13 +594,11 @@ function runInspect() {
 }
 
 function runNext() {
-  if (!state.sessionBytes) {
-    showError("[ui/NO_SESSION] Load a fixture or local session file first.");
-    return null;
-  }
+  if (!ensureSessionReady("next")) return null;
   const env = bridge.next(state.sessionBytes);
+  state.lastOperation = "next";
   state.sessionValidated = Boolean(env.ok);
-  updateDownloadButtons();
+  updateControls();
   const r = env.result || {};
   renderEnvelope(env, [
     ["Operation", "next"],
@@ -371,17 +612,15 @@ function runNext() {
 }
 
 function runAnalyze() {
-  if (!state.sessionBytes) {
-    showError("[ui/NO_SESSION] Load a fixture or local session file first.");
-    return null;
-  }
+  if (!ensureSessionReady("analyze")) return null;
   const env = bridge.analyze(state.sessionBytes);
   const rawJson = bridge.exportAnalysisJson(state.sessionBytes);
   const rawMd = bridge.exportAnalysisMarkdown(state.sessionBytes);
+  state.lastOperation = "analyze";
   state.sessionValidated = Boolean(env.ok);
   state.lastAnalysisJsonBytes = rawJson.ok ? rawJson.bytes : null;
   state.lastAnalysisMdBytes = rawMd.ok ? rawMd.bytes : null;
-  updateDownloadButtons();
+  updateControls();
   if (rawMd.ok) {
     el.markdownOutput.textContent = new TextDecoder("utf-8").decode(rawMd.bytes);
   } else {
@@ -404,13 +643,11 @@ function runAnalyze() {
 }
 
 function runRetest() {
-  if (!state.sessionBytes) {
-    showError("[ui/NO_SESSION] Load a fixture or local session file first.");
-    return null;
-  }
+  if (!ensureSessionReady("retest")) return null;
   const env = bridge.retest(state.sessionBytes);
+  state.lastOperation = "retest";
   state.sessionValidated = Boolean(env.ok);
-  updateDownloadButtons();
+  updateControls();
   const r = env.result || {};
   const top = Array.isArray(r.suggestions) && r.suggestions[0] ? r.suggestions[0] : null;
   renderEnvelope(env, [
@@ -427,15 +664,13 @@ function runRetest() {
 }
 
 function runSeal() {
-  if (!state.sessionBytes) {
-    showError("[ui/NO_SESSION] Load a fixture or local session file first.");
-    return null;
-  }
+  if (!ensureSessionReady("seal")) return null;
   const env = bridge.seal(state.sessionBytes);
   const rawSeal = bridge.exportSealManifestRaw(state.sessionBytes);
+  state.lastOperation = "seal";
   state.sessionValidated = Boolean(env.ok);
   state.lastSealRawBytes = rawSeal.ok ? rawSeal.bytes : null;
-  updateDownloadButtons();
+  updateControls();
   const r = env.result || {};
   const d = r.digests || {};
   renderEnvelope(env, [
@@ -451,19 +686,28 @@ function runSeal() {
 }
 
 function runVerify() {
-  if (!state.sessionBytes) {
-    showError("[ui/NO_SESSION] Load a fixture or local session file first.");
+  if (!ensureSessionReady("verify")) return null;
+  if (state.manifestPending) {
+    showError("[ui/INPUT_PENDING] Seal manifest is still loading; cannot run verify.");
     return null;
   }
   if (!state.manifestBytes) {
     showError("[ui/NO_MANIFEST] Load a seal manifest file first (or select a fixture with a seal).");
     return null;
   }
+  const verifyKey = currentVerifyKey();
   const expected = el.inputExpectedSha.value.trim();
   const env = bridge.verify(state.sessionBytes, state.manifestBytes, expected);
   const rawVer = bridge.exportVerifyJsonRaw(state.sessionBytes, state.manifestBytes, expected);
-  state.lastVerifyJsonBytes = rawVer.ok ? rawVer.bytes : null;
-  updateDownloadButtons();
+  state.lastOperation = "verify";
+  if (rawVer.ok) {
+    state.lastVerifyJsonBytes = rawVer.bytes;
+    state.lastVerifyEpochKey = verifyKey;
+  } else {
+    state.lastVerifyJsonBytes = null;
+    state.lastVerifyEpochKey = null;
+  }
+  updateControls();
   const r = env.result || {};
   const l1 = r.integrity || {};
   const l2 = r.replay || {};
@@ -471,6 +715,7 @@ function runVerify() {
     ["Operation", "verify"],
     ["Exit Code", String(env.exit_code)],
     ["Verify Status", r.status],
+    ["Anchor Source", state.anchorSource],
     ["L1 Manifest Valid", String(l1.manifest_valid)],
     ["L1 Session Matches Seal", String(l1.session_matches_seal)],
     ["L1 Expected Anchor", l1.expected_anchor],
@@ -483,8 +728,9 @@ function runVerify() {
 }
 
 function runFullSuite() {
-  if (!state.sessionBytes) {
-    showError("[ui/NO_SESSION] Load a fixture or local session file first.");
+  if (!ensureSessionReady("run_all")) return;
+  if (state.manifestPending) {
+    showError("[ui/INPUT_PENDING] Seal manifest is still loading.");
     return;
   }
   runInspect();
@@ -500,8 +746,17 @@ function runFullSuite() {
 el.btnReinit.addEventListener("click", () => {
   initAll();
 });
+
 el.btnReset.addEventListener("click", () => {
-  state.requestSeq += 1;
+  state.resetEpoch += 1;
+  state.sessionSeq += 1;
+  state.manifestSeq += 1;
+  state.fixtureSeq += 1;
+  state.sessionPending = false;
+  state.manifestPending = false;
+  state.fixturePending = false;
+  state.anchorSource = "NONE";
+  state.activeFixtureId = null;
   state.sessionBytes = null;
   state.sessionName = null;
   state.sessionValidated = false;
@@ -516,12 +771,14 @@ el.btnReset.addEventListener("click", () => {
   el.manifestFileStatus.textContent = "No seal manifest loaded";
   bridge.resetBuffers();
   clearError();
-  clearDerivedOutputs();
+  clearAllDerivedOutputs("Reset completed.");
   renderEngineInfo();
 });
+
 el.btnLoadFixture.addEventListener("click", loadSelectedFixture);
 el.fileSession.addEventListener("change", handleSessionFileChange);
 el.fileManifest.addEventListener("change", handleManifestFileChange);
+el.inputExpectedSha.addEventListener("input", handleExpectedShaInput);
 el.btnInspect.addEventListener("click", runInspect);
 el.btnNext.addEventListener("click", runNext);
 el.btnAnalyze.addEventListener("click", runAnalyze);
@@ -531,29 +788,52 @@ el.btnVerify.addEventListener("click", runVerify);
 el.btnRunAll.addEventListener("click", runFullSuite);
 
 el.dlSession.addEventListener("click", () => {
-  if (state.sessionValidated && state.sessionBytes) {
+  if (!el.dlSession.disabled && state.sessionValidated && state.sessionBytes) {
     triggerDownload(state.sessionBytes, "faulttrail-session.session", "text/plain;charset=utf-8");
   }
 });
 el.dlSeal.addEventListener("click", () => {
-  if (state.lastSealRawBytes) {
+  if (!el.dlSeal.disabled && state.lastSealRawBytes) {
     triggerDownload(state.lastSealRawBytes, "faulttrail-seal.json", "application/json;charset=utf-8");
   }
 });
 el.dlAnalysisJson.addEventListener("click", () => {
-  if (state.lastAnalysisJsonBytes) {
+  if (!el.dlAnalysisJson.disabled && state.lastAnalysisJsonBytes) {
     triggerDownload(state.lastAnalysisJsonBytes, "faulttrail-analysis.json", "application/json;charset=utf-8");
   }
 });
 el.dlAnalysisMd.addEventListener("click", () => {
-  if (state.lastAnalysisMdBytes) {
+  if (!el.dlAnalysisMd.disabled && state.lastAnalysisMdBytes) {
     triggerDownload(state.lastAnalysisMdBytes, "faulttrail-analysis.md", "text/markdown;charset=utf-8");
   }
 });
 el.dlVerifyJson.addEventListener("click", () => {
-  if (state.lastVerifyJsonBytes) {
+  if (
+    !el.dlVerifyJson.disabled &&
+    state.lastVerifyJsonBytes &&
+    state.lastVerifyEpochKey === currentVerifyKey()
+  ) {
     triggerDownload(state.lastVerifyJsonBytes, "faulttrail-verify.json", "application/json;charset=utf-8");
   }
+});
+
+// Expose read-only UI state inspection for browser regression tests (no mutators)
+window.__FAULTTRAIL_UI_STATE__ = () => ({
+  anchorSource: state.anchorSource,
+  activeFixtureId: state.activeFixtureId,
+  sessionName: state.sessionName,
+  sessionBytesLen: state.sessionBytes ? state.sessionBytes.byteLength : 0,
+  manifestName: state.manifestName,
+  manifestBytesLen: state.manifestBytes ? state.manifestBytes.byteLength : 0,
+  sessionPending: state.sessionPending,
+  manifestPending: state.manifestPending,
+  fixturePending: state.fixturePending,
+  hasVerifyCache: Boolean(state.lastVerifyJsonBytes),
+  verifyFresh:
+    Boolean(state.lastVerifyJsonBytes) &&
+    state.lastVerifyEpochKey === currentVerifyKey(),
+  hasAnalysisCache: Boolean(state.lastAnalysisJsonBytes),
+  hasSealCache: Boolean(state.lastSealRawBytes),
 });
 
 initAll();

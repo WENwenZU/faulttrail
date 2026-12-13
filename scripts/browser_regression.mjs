@@ -86,7 +86,7 @@ async function runRootAndSubpath(distDir, screenshotsDir) {
           sel.value = "case_b_conflict";
           document.getElementById("btn-load-fixture").click();
         })()`);
-        await browser.waitForCondition(`document.getElementById("session-file-status").textContent.includes("case_b_conflict")`);
+        await browser.waitForCondition(`!window.__FAULTTRAIL_UI_STATE__().fixturePending && window.__FAULTTRAIL_UI_STATE__().activeFixtureId === "case_b_conflict"`);
         await browser.evaluate(`document.getElementById("btn-analyze").click()`);
         await browser.waitForCondition(`document.getElementById("raw-output").textContent.includes('"total_observation_pairs": 3')`);
         if (screenshotsDir) {
@@ -99,7 +99,7 @@ async function runRootAndSubpath(distDir, screenshotsDir) {
           sel.value = "case_c_tampered";
           document.getElementById("btn-load-fixture").click();
         })()`);
-        await browser.waitForCondition(`document.getElementById("session-file-status").textContent.includes("case_c_tampered")`);
+        await browser.waitForCondition(`!window.__FAULTTRAIL_UI_STATE__().fixturePending && window.__FAULTTRAIL_UI_STATE__().activeFixtureId === "case_c_tampered"`);
         await browser.evaluate(`document.getElementById("btn-verify").click()`);
         await browser.waitForCondition(`document.getElementById("raw-output").textContent.includes("CHANGED_OR_MISMATCH")`);
         if (screenshotsDir) {
@@ -477,6 +477,403 @@ async function runInvalidInputsAndStress(distDir) {
   }
 }
 
+async function runPhase4A1StateRegression(distDir) {
+  const server = await createStaticServer({ rootDir: distDir, basePath: "/", port: 0 });
+  const browser = await launchBrowser();
+  const exceptions = [];
+  browser.on("Runtime.exceptionThrown", (p) => {
+    exceptions.push(p.exceptionDetails?.text || "uncaught exception");
+  });
+
+  try {
+    await browser.navigateAndWait(server.url);
+    await browser.waitForCondition(
+      "window.__FAULTTRAIL_BRIDGE__ && window.__FAULTTRAIL_BRIDGE__.getStatus().initialized === true"
+    );
+
+    const fixDir = path.join(repoRoot, "web", "fixtures");
+    const fixturesB64 = {
+      caseASess: fs.readFileSync(path.join(fixDir, "case_a_located.session")).toString("base64"),
+      caseASeal: fs.readFileSync(path.join(fixDir, "case_a_located.seal.json")).toString("base64"),
+      caseBSess: fs.readFileSync(path.join(fixDir, "case_b_conflict.session")).toString("base64"),
+      caseBSeal: fs.readFileSync(path.join(fixDir, "case_b_conflict.seal.json")).toString("base64"),
+      caseCSess: fs.readFileSync(path.join(fixDir, "case_c_tampered.session")).toString("base64"),
+      caseESess: fs.readFileSync(path.join(fixDir, "case_e_non_monotone.session")).toString("base64"),
+      caseESeal: fs.readFileSync(path.join(fixDir, "case_e_non_monotone.seal.json")).toString("base64"),
+    };
+
+    const report = await browser.evaluate(`(async () => {
+      const fx = ${JSON.stringify(fixturesB64)};
+      const b64ToU8 = (s) => {
+        const bin = atob(s);
+        const u = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        return u;
+      };
+      const assert = (cond, msg) => {
+        if (!cond) throw new Error("Phase 4A.1 assert failed: " + msg);
+      };
+      const waitUntil = async (fn, label, timeoutMs = 5000) => {
+        const end = Date.now() + timeoutMs;
+        while (Date.now() < end) {
+          if (fn()) return;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        throw new Error("Timeout waiting for: " + label);
+      };
+      const pickFile = (inputId, name, bytes, mime = "application/octet-stream") => {
+        const inp = document.getElementById(inputId);
+        const dt = new DataTransfer();
+        dt.items.add(new File([bytes], name, { type: mime }));
+        inp.files = dt.files;
+        inp.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      const setExpectedSha = (val) => {
+        const inp = document.getElementById("input-expected-sha");
+        inp.value = val;
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      const loadFixture = async (id) => {
+        const sel = document.getElementById("fixture-select");
+        sel.value = id;
+        document.getElementById("btn-load-fixture").click();
+        await waitUntil(() => {
+          const st = window.__FAULTTRAIL_UI_STATE__();
+          return !st.fixturePending && !st.sessionPending && !st.manifestPending && st.activeFixtureId === id;
+        }, "loadFixture " + id);
+      };
+
+      // Intercept anchor clicks to capture real downloaded Blob bytes without OS dialog
+      let lastDownload = null;
+      const origAnchorClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.download && this.href && this.href.startsWith("blob:")) {
+          const href = this.href;
+          const filename = this.download;
+          lastDownload = fetch(href).then((r) => r.text()).then((text) => ({ filename, text }));
+          return;
+        }
+        return origAnchorClick.apply(this, arguments);
+      };
+
+      // Controlled File.prototype.arrayBuffer hook for deterministic async ordering tests
+      const origArrayBuffer = File.prototype.arrayBuffer;
+      const deferredMap = new Map();
+      const rejectSet = new Set();
+      File.prototype.arrayBuffer = function () {
+        if (rejectSet.has(this.name)) {
+          return Promise.reject(new Error("Simulated File.arrayBuffer read failure for " + this.name));
+        }
+        if (deferredMap.has(this.name)) {
+          const entry = deferredMap.get(this.name);
+          const self = this;
+          return new Promise((resolve, reject) => {
+            entry.trigger = () => origArrayBuffer.call(self).then(resolve, reject);
+            if (entry.readyToResolve) entry.trigger();
+          });
+        }
+        return origArrayBuffer.call(this);
+      };
+      const deferFile = (name) => {
+        const entry = { trigger: null, readyToResolve: false };
+        deferredMap.set(name, entry);
+        return () => {
+          entry.readyToResolve = true;
+          if (entry.trigger) entry.trigger();
+        };
+      };
+
+      const caseASess = b64ToU8(fx.caseASess);
+      const caseASeal = b64ToU8(fx.caseASeal);
+      const caseBSess = b64ToU8(fx.caseBSess);
+      const caseBSeal = b64ToU8(fx.caseBSeal);
+      const caseCSess = b64ToU8(fx.caseCSess);
+      const caseESess = b64ToU8(fx.caseESess);
+      const caseESeal = b64ToU8(fx.caseESeal);
+      const brokenJson = new TextEncoder().encode("{");
+      const out = {};
+
+      // === A. Manifest replacement invalidates stale VERIFIED + download button ===
+      await loadFixture("case_a_located");
+      document.getElementById("btn-analyze").click();
+      document.getElementById("btn-verify").click();
+      assert(document.getElementById("raw-output").textContent.includes('"status": "VERIFIED"'), "A: initial VERIFIED");
+      assert(document.getElementById("dl-verify-json").disabled === false, "A: dlVerify enabled");
+      assert(document.getElementById("dl-analysis-json").disabled === false, "A: dlAnalysis enabled");
+
+      pickFile("file-manifest", "broken.json", brokenJson, "application/json");
+      await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending && window.__FAULTTRAIL_UI_STATE__().manifestName === "broken.json", "A: broken.json loaded");
+      assert(!document.getElementById("summary-grid").textContent.includes("VERIFIED"), "A: stale VERIFIED cleared from summary");
+      assert(!document.getElementById("raw-output").textContent.includes('"status": "VERIFIED"'), "A: stale VERIFIED cleared from raw");
+      assert(document.getElementById("dl-verify-json").disabled === true, "A: dlVerify disabled after manifest replace");
+      assert(window.__FAULTTRAIL_UI_STATE__().hasVerifyCache === false, "A: verify cache cleared");
+      // Session unchanged -> analysis download still valid
+      assert(document.getElementById("dl-analysis-json").disabled === false, "A: analysis cache preserved when only manifest changed");
+      document.getElementById("btn-verify").click();
+      assert(document.getElementById("raw-output").textContent.includes('"status": "INVALID_INPUT"'), "A: re-verify shows INVALID_INPUT");
+      out.A_manifest_replace_invalidates = "PASS";
+
+      // === B. Editing expected SHA-256 via real input event invalidates stale VERIFIED ===
+      await loadFixture("case_a_located");
+      document.getElementById("btn-verify").click();
+      assert(document.getElementById("raw-output").textContent.includes('"expected_anchor": "MATCH"'), "B: initial MATCH");
+      assert(document.getElementById("dl-verify-json").disabled === false, "B: dlVerify enabled");
+      setExpectedSha("0".repeat(64));
+      assert(document.getElementById("dl-verify-json").disabled === true, "B: dlVerify disabled on input");
+      assert(!document.getElementById("summary-grid").textContent.includes("VERIFIED"), "B: stale VERIFIED cleared");
+      assert(window.__FAULTTRAIL_UI_STATE__().anchorSource === "USER", "B: anchorSource=USER");
+      document.getElementById("btn-verify").click();
+      assert(document.getElementById("raw-output").textContent.includes('"expected_anchor": "MISMATCH"'), "B: re-verify MISMATCH");
+      setExpectedSha("83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090");
+      assert(document.getElementById("dl-verify-json").disabled === true, "B: disabled again until re-verify");
+      document.getElementById("btn-verify").click();
+      assert(document.getElementById("raw-output").textContent.includes('"status": "VERIFIED"'), "B: restored VERIFIED");
+      out.B_expected_sha_input_invalidates = "PASS";
+
+      // === C. Switching from Demo Case A to local Case B clears DEMO anchor ===
+      await loadFixture("case_a_located");
+      assert(window.__FAULTTRAIL_UI_STATE__().anchorSource === "DEMO", "C: initial DEMO");
+      pickFile("file-session", "case_b_conflict.session", caseBSess);
+      await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending && window.__FAULTTRAIL_UI_STATE__().sessionName === "case_b_conflict.session", "C: B session");
+      pickFile("file-manifest", "case_b_conflict.seal.json", caseBSeal);
+      await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending && window.__FAULTTRAIL_UI_STATE__().manifestName === "case_b_conflict.seal.json", "C: B manifest");
+      assert(document.getElementById("input-expected-sha").value === "", "C: demo anchor cleared");
+      assert(window.__FAULTTRAIL_UI_STATE__().anchorSource === "NONE", "C: anchorSource=NONE");
+      document.getElementById("btn-verify").click();
+      const verC = JSON.parse(document.getElementById("raw-output").textContent);
+      assert(verC.result.status === "VERIFIED" && verC.result.integrity.expected_anchor === "NOT_PROVIDED", "C: VERIFIED + NOT_PROVIDED");
+      document.getElementById("btn-analyze").click();
+      const anaC = JSON.parse(document.getElementById("raw-output").textContent);
+      assert(anaC.result.conflicts.total_observation_pairs === 3, "C: Case B still reports 3 conflict pairs");
+      out.C_demo_to_local_clears_demo_anchor = "PASS";
+
+      // === D. User-entered wrong anchor is NOT silently cleared -> real MISMATCH ===
+      document.getElementById("btn-reset").click();
+      pickFile("file-session", "case_b_conflict.session", caseBSess);
+      pickFile("file-manifest", "case_b_conflict.seal.json", caseBSeal);
+      await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending && !window.__FAULTTRAIL_UI_STATE__().manifestPending, "D: files loaded");
+      setExpectedSha("1".repeat(64));
+      assert(window.__FAULTTRAIL_UI_STATE__().anchorSource === "USER", "D: anchorSource=USER");
+      document.getElementById("btn-verify").click();
+      const verD = JSON.parse(document.getElementById("raw-output").textContent);
+      assert(verD.result.status === "CHANGED_OR_MISMATCH" && verD.result.integrity.expected_anchor === "MISMATCH", "D: user wrong anchor -> MISMATCH");
+      assert(document.getElementById("input-expected-sha").value === "1".repeat(64), "D: user anchor preserved");
+      out.D_user_wrong_anchor_preserved = "PASS";
+
+      // === E. Rapid consecutive picks of BOTH slots in same event turn (session then manifest) ===
+      await loadFixture("case_a_located");
+      pickFile("file-session", "B.session", caseBSess);
+      pickFile("file-manifest", "B.json", caseBSeal);
+      await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending && !window.__FAULTTRAIL_UI_STATE__().manifestPending, "E: both slots ready");
+      const stE = window.__FAULTTRAIL_UI_STATE__();
+      assert(stE.sessionName === "B.session" && stE.sessionBytesLen === caseBSess.byteLength, "E: session is B.session");
+      assert(stE.manifestName === "B.json" && stE.manifestBytesLen === caseBSeal.byteLength, "E: manifest is B.json");
+      document.getElementById("btn-verify").click();
+      const verE = JSON.parse(document.getElementById("raw-output").textContent);
+      assert(verE.result.status === "VERIFIED" && verE.result.integrity.manifest_seal_sha256 === "d6a41ab6d3f12090915dd4bf27d55acc7ba63ccb1489de7c78495c85e79b1ab9", "E: Case B verified cleanly");
+      out.E_rapid_session_then_manifest = "PASS";
+
+      // === F. Reverse order (manifest then session) ===
+      await loadFixture("case_a_located");
+      pickFile("file-manifest", "B_rev.json", caseBSeal);
+      pickFile("file-session", "B_rev.session", caseBSess);
+      await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending && !window.__FAULTTRAIL_UI_STATE__().manifestPending, "F: both slots ready");
+      const stF = window.__FAULTTRAIL_UI_STATE__();
+      assert(stF.sessionName === "B_rev.session" && stF.manifestName === "B_rev.json", "F: both B_rev files active");
+      document.getElementById("btn-verify").click();
+      const verF = JSON.parse(document.getElementById("raw-output").textContent);
+      assert(verF.result.status === "VERIFIED" && verF.result.integrity.manifest_seal_sha256 === "d6a41ab6d3f12090915dd4bf27d55acc7ba63ccb1489de7c78495c85e79b1ab9", "F: reverse order matches E");
+      out.F_reverse_manifest_then_session = "PASS";
+
+      // === G. Same-slot 3-file out-of-order race (both session slot and manifest slot) ===
+      const relS1 = deferFile("race_s1.session");
+      const relS2 = deferFile("race_s2.session");
+      const relS3 = deferFile("race_s3.session");
+      pickFile("file-session", "race_s1.session", caseASess);
+      pickFile("file-session", "race_s2.session", caseBSess);
+      pickFile("file-session", "race_s3.session", caseESess);
+      // Resolve out-of-order: s2 first, then s3 (winner), then s1 (late stale)
+      relS2();
+      await new Promise((r) => setTimeout(r, 20));
+      relS3();
+      await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending && window.__FAULTTRAIL_UI_STATE__().sessionName === "race_s3.session", "G: s3 won");
+      relS1();
+      await new Promise((r) => setTimeout(r, 30));
+      assert(window.__FAULTTRAIL_UI_STATE__().sessionName === "race_s3.session" && window.__FAULTTRAIL_UI_STATE__().sessionBytesLen === caseESess.byteLength, "G: late s1 did not overwrite s3");
+
+      const relM1 = deferFile("race_m1.json");
+      const relM2 = deferFile("race_m2.json");
+      const relM3 = deferFile("race_m3.json");
+      pickFile("file-manifest", "race_m1.json", caseASeal);
+      pickFile("file-manifest", "race_m2.json", caseBSeal);
+      pickFile("file-manifest", "race_m3.json", caseESeal);
+      relM3();
+      await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending && window.__FAULTTRAIL_UI_STATE__().manifestName === "race_m3.json", "G: m3 won");
+      relM1();
+      relM2();
+      await new Promise((r) => setTimeout(r, 30));
+      assert(window.__FAULTTRAIL_UI_STATE__().manifestName === "race_m3.json" && window.__FAULTTRAIL_UI_STATE__().manifestBytesLen === caseESeal.byteLength, "G: late m1/m2 did not overwrite m3");
+      deferredMap.clear();
+      out.G_same_slot_3way_race = "PASS";
+
+      // === H. Delayed fixture fetch vs local file selection ===
+      const origFetch = window.fetch;
+      let releaseFixtureFetch = null;
+      window.fetch = function (url, opts) {
+        if (typeof url === "string" && url.includes("case_e_non_monotone.session")) {
+          return new Promise((resolve) => {
+            releaseFixtureFetch = () => resolve(origFetch.call(window, url, opts));
+          });
+        }
+        return origFetch.call(window, url, opts);
+      };
+      document.getElementById("fixture-select").value = "case_e_non_monotone";
+      document.getElementById("btn-load-fixture").click();
+      await waitUntil(() => releaseFixtureFetch !== null, "H: fixture fetch intercepted");
+      // User picks local Case B while Case E fixture is still in flight
+      pickFile("file-session", "local_wins.session", caseBSess);
+      await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending && window.__FAULTTRAIL_UI_STATE__().sessionName === "local_wins.session", "H: local session won");
+      releaseFixtureFetch();
+      await new Promise((r) => setTimeout(r, 60));
+      window.fetch = origFetch;
+      assert(window.__FAULTTRAIL_UI_STATE__().sessionName === "local_wins.session", "H: late fixture did not overwrite local file");
+      out.H_fixture_vs_local_race = "PASS";
+
+      // === I. Reset during pending read prevents late resurrection ===
+      const relResetS = deferFile("reset_late.session");
+      const relResetM = deferFile("reset_late.json");
+      pickFile("file-session", "reset_late.session", caseASess);
+      pickFile("file-manifest", "reset_late.json", caseASeal);
+      document.getElementById("btn-reset").click();
+      relResetS();
+      relResetM();
+      await new Promise((r) => setTimeout(r, 40));
+      deferredMap.clear();
+      const stI = window.__FAULTTRAIL_UI_STATE__();
+      assert(stI.sessionName === null && stI.manifestName === null && !stI.hasVerifyCache && document.getElementById("dl-verify-json").disabled === true, "I: reset state intact after late reads");
+      out.I_reset_blocks_late_reads = "PASS";
+
+      // === J. Over-limit manifest and simulated File.arrayBuffer failure clear stale verify ===
+      await loadFixture("case_a_located");
+      document.getElementById("btn-verify").click();
+      assert(document.getElementById("dl-verify-json").disabled === false, "J: initial dlVerify enabled");
+      // Over-limit manifest (> 8 MiB)
+      const over8M = new Uint8Array(8388609);
+      pickFile("file-manifest", "too_big.json", over8M);
+      await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending, "J: over-limit handled");
+      assert(document.getElementById("dl-verify-json").disabled === true && !window.__FAULTTRAIL_UI_STATE__().hasVerifyCache, "J: over-limit cleared verify");
+
+      // Re-verify Case A, then simulate File.arrayBuffer rejection
+      await loadFixture("case_a_located");
+      document.getElementById("btn-verify").click();
+      assert(document.getElementById("dl-verify-json").disabled === false, "J2: initial dlVerify enabled");
+      rejectSet.add("unreadable.json");
+      pickFile("file-manifest", "unreadable.json", caseASeal);
+      await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending && document.getElementById("error-box").textContent.includes("READ_ERROR"), "J2: read error surfaced");
+      rejectSet.delete("unreadable.json");
+      assert(document.getElementById("dl-verify-json").disabled === true && !window.__FAULTTRAIL_UI_STATE__().hasVerifyCache, "J2: read error cleared verify");
+      out.J_overlimit_and_read_failure = "PASS";
+
+      // === K. Real download button Blob content verification ===
+      await loadFixture("case_c_tampered");
+      document.getElementById("btn-verify").click();
+      lastDownload = null;
+      document.getElementById("dl-verify-json").click();
+      assert(lastDownload !== null, "K: download triggered");
+      const dlObj = await lastDownload;
+      const dlParsed = JSON.parse(dlObj.text);
+      const liveEnv = JSON.parse(document.getElementById("raw-output").textContent);
+      assert(dlObj.filename === "faulttrail-verify.json", "K: filename");
+      assert(dlParsed.status === "CHANGED_OR_MISMATCH" && dlParsed.status === liveEnv.result.status, "K: downloaded status matches live");
+      assert(dlParsed.integrity.expected_anchor === "MATCH", "K: downloaded expected_anchor matches");
+      assert(dlParsed.replay.outcome_changed === true, "K: downloaded outcome_changed=true");
+      assert(dlParsed.diff_count === liveEnv.result.diff_count && dlParsed.diff_count >= 2, "K: downloaded diffs match live");
+      out.K_real_blob_download_verified = {
+        filename: dlObj.filename,
+        status: dlParsed.status,
+        expected_anchor: dlParsed.integrity.expected_anchor,
+        outcome_changed: dlParsed.replay.outcome_changed,
+        diff_count: dlParsed.diff_count,
+      };
+
+      // === L. Controlled delay permutations + 10x repeated concurrency stress ===
+      let concurrentRuns = 0;
+      let concurrentFailures = 0;
+      const orderModes = ["session_first", "manifest_first", "old_last", "new_last", "reset_during"];
+      for (let rep = 0; rep < 2; rep++) {
+        for (const mode of orderModes) {
+          concurrentRuns++;
+          try {
+            if (mode === "session_first") {
+              const rS = deferFile("l_s.session");
+              const rM = deferFile("l_m.json");
+              pickFile("file-session", "l_s.session", caseBSess);
+              pickFile("file-manifest", "l_m.json", caseBSeal);
+              rS();
+              await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending, "L session_first s");
+              rM();
+              await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending, "L session_first m");
+              assert(window.__FAULTTRAIL_UI_STATE__().sessionName === "l_s.session" && window.__FAULTTRAIL_UI_STATE__().manifestName === "l_m.json", "L session_first names");
+            } else if (mode === "manifest_first") {
+              const rS = deferFile("l_s2.session");
+              const rM = deferFile("l_m2.json");
+              pickFile("file-session", "l_s2.session", caseBSess);
+              pickFile("file-manifest", "l_m2.json", caseBSeal);
+              rM();
+              await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending, "L manifest_first m");
+              rS();
+              await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending, "L manifest_first s");
+              assert(window.__FAULTTRAIL_UI_STATE__().sessionName === "l_s2.session" && window.__FAULTTRAIL_UI_STATE__().manifestName === "l_m2.json", "L manifest_first names");
+            } else if (mode === "old_last") {
+              const rOld = deferFile("l_old.session");
+              const rNew = deferFile("l_new.session");
+              pickFile("file-session", "l_old.session", caseASess);
+              pickFile("file-session", "l_new.session", caseCSess);
+              rNew();
+              await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending && window.__FAULTTRAIL_UI_STATE__().sessionName === "l_new.session", "L old_last new");
+              rOld();
+              await new Promise((r) => setTimeout(r, 20));
+              assert(window.__FAULTTRAIL_UI_STATE__().sessionName === "l_new.session", "L old_last preserved new");
+            } else if (mode === "new_last") {
+              const rOld = deferFile("l_old2.session");
+              const rNew = deferFile("l_new2.session");
+              pickFile("file-session", "l_old2.session", caseASess);
+              pickFile("file-session", "l_new2.session", caseCSess);
+              rOld();
+              await new Promise((r) => setTimeout(r, 20));
+              rNew();
+              await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending && window.__FAULTTRAIL_UI_STATE__().sessionName === "l_new2.session", "L new_last new");
+              assert(window.__FAULTTRAIL_UI_STATE__().sessionName === "l_new2.session", "L new_last preserved new");
+            } else if (mode === "reset_during") {
+              const rS = deferFile("l_rst.session");
+              pickFile("file-session", "l_rst.session", caseASess);
+              document.getElementById("btn-reset").click();
+              rS();
+              await new Promise((r) => setTimeout(r, 20));
+              assert(window.__FAULTTRAIL_UI_STATE__().sessionName === null, "L reset_during stayed empty");
+            }
+          } catch (e) {
+            concurrentFailures++;
+            throw e;
+          } finally {
+            deferredMap.clear();
+          }
+        }
+      }
+      File.prototype.arrayBuffer = origArrayBuffer;
+      HTMLAnchorElement.prototype.click = origAnchorClick;
+      out.L_controlled_delay_concurrency = { runs: concurrentRuns, failures: concurrentFailures };
+      return out;
+    })()`);
+
+    assert(exceptions.length === 0, `Phase 4A.1 uncaught exceptions: ${exceptions.join("; ")}`);
+    return report;
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+}
+
 async function main() {
   const distDir = path.join(repoRoot, "web", "dist");
   if (!fs.existsSync(path.join(distDir, "faulttrail.wasm"))) {
@@ -493,6 +890,7 @@ async function main() {
   const rootAndSub = await runRootAndSubpath(distDir, screenshotsDir);
   const negative = await runNegativeWasmTests(distDir);
   const invalidAndStress = await runInvalidInputsAndStress(distDir);
+  const phase4A1 = await runPhase4A1StateRegression(distDir);
 
   const summary = {
     rootAndSubpath: rootAndSub,
@@ -502,6 +900,7 @@ async function main() {
       passed: invalidAndStress.invalidPassed,
     },
     stress100: invalidAndStress.stress,
+    phase4A1StateRegression: phase4A1,
     uncaughtExceptions: invalidAndStress.uncaughtExceptions,
   };
 
