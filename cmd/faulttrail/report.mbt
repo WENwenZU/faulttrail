@@ -5,22 +5,27 @@
 /// the repository or the session file lives.
 
 ///|
-/// Escape a dynamic string for safe rendering inside a Markdown table cell.
+/// Escape a dynamic string for safe literal rendering in Markdown tables and
+/// paragraphs.
 ///
-/// Preserves ordinary identifiers unchanged while preventing pipes, backslashes,
-/// backticks, Markdown links, emphasis markers and HTML tags from breaking the
-/// table structure or being interpreted as markup.
-fn md_table_cell(text : String) -> String {
+/// Preserves ordinary identifiers (such as `v0` or hex hashes) unchanged while
+/// preventing underscores, pipes, backslashes, backticks, emphasis, Markdown
+/// links, autolinks, character entities and HTML tags from altering the rendered
+/// text or table structure.
+fn md_escape(text : String) -> String {
   let out = StringBuilder::StringBuilder()
   for ch in text {
     match ch {
       '\\' => out.write_string("\\\\")
       '|' => out.write_string("\\|")
       '`' => out.write_string("\\`")
-      '[' => out.write_string("\\[")
-      ']' => out.write_string("\\]")
+      '_' => out.write_string("\\_")
       '*' => out.write_string("\\*")
       '~' => out.write_string("\\~")
+      '[' => out.write_string("\\[")
+      ']' => out.write_string("\\]")
+      ':' => out.write_string("\\:")
+      '@' => out.write_string("\\@")
       '&' => out.write_string("&amp;")
       '<' => out.write_string("&lt;")
       '>' => out.write_string("&gt;")
@@ -52,7 +57,7 @@ fn render_report(file : @sessionfile.SessionFile) -> String {
   out.write_string("## Sequence\n\n| position | commit |\n| --- | --- |\n")
   let ids = session.sequence().ids()
   for i = 0; i < ids.length(); i = i + 1 {
-    out.write_string("| \{i} | \{md_table_cell(ids[i])} |\n")
+    out.write_string("| \{i} | \{md_escape(ids[i])} |\n")
   }
   out.write_string("\n## Evidence\n\n")
   if records.length() == 0 {
@@ -72,7 +77,7 @@ fn render_report(file : @sessionfile.SessionFile) -> String {
         "retracted"
       }
       out.write_string(
-        "| #\{record.id} | \{verdict_name(record.verdict())} | \{record.index} | \{md_table_cell(commit)} | \{record.attempt} | \{state} |\n",
+        "| #\{record.id} | \{verdict_name(record.verdict())} | \{record.index} | \{md_escape(commit)} | \{record.attempt} | \{state} |\n",
       )
     }
   }
@@ -89,11 +94,11 @@ fn render_report(file : @sessionfile.SessionFile) -> String {
   match outcome {
     @engine.Located(found) =>
       out.write_string(
-        "located: \{found.commit_id} (position \{found.index})\n\n",
+        "located: \{md_escape(found.commit_id)} (position \{found.index})\n\n",
       )
     @engine.NeedObservation(advice) =>
       out.write_string(
-        "next: \{advice.commit_id} (position \{advice.index})\n\n",
+        "next: \{md_escape(advice.commit_id)} (position \{advice.index})\n\n",
       )
     _ => ()
   }
@@ -107,14 +112,14 @@ fn render_report(file : @sessionfile.SessionFile) -> String {
       )
       for note in report.blocked {
         out.write_string(
-          "| \{md_table_cell(note.commit_id)} | \{note.index} | \{md_table_cell(note.reason)} |\n",
+          "| \{md_escape(note.commit_id)} | \{note.index} | \{md_escape(note.reason)} |\n",
         )
       }
     }
     @engine.Conflict(report) => {
       out.write_string("why: \{report.why}\n\n")
       out.write_string(
-        "conflict: record #\{report.good.obs_id} (\{report.good.commit_id}, position \{report.good.index}) against record #\{report.bad.obs_id} (\{report.bad.commit_id}, position \{report.bad.index})\n",
+        "conflict: record #\{report.good.obs_id} (\{md_escape(report.good.commit_id)}, position \{report.good.index}) against record #\{report.bad.obs_id} (\{md_escape(report.bad.commit_id)}, position \{report.bad.index})\n",
       )
     }
     @engine.Insufficient(report) => out.write_string("why: \{report.why}\n")
@@ -133,7 +138,7 @@ fn render_report(file : @sessionfile.SessionFile) -> String {
       out.write_string(
         "ok: \{replayed.events().length()} events replay to the same state (\{outcome_name(replayed.outcome())})\n",
       )
-    Err(error) => out.write_string("failed: \{error.message()}\n")
+    Err(error) => out.write_string("failed: \{md_escape(error.message())}\n")
   }
   out.to_string()
 }
