@@ -27,12 +27,15 @@ const state = {
   sessionSeq: 0,
   manifestSeq: 0,
   fixtureSeq: 0,
+  anchorEditSeq: 0,
   resetEpoch: 0,
   engineEpoch: 0,
 
-  sessionPending: false,
-  manifestPending: false,
+  // Strict pending-state ownership: fixture load vs independent local slots
+  localSessionPending: false,
+  localManifestPending: false,
   fixturePending: false,
+  fixtureHasSeal: false,
 
   // Anchor source isolation: "NONE" | "DEMO" | "USER"
   anchorSource: "NONE",
@@ -179,10 +182,33 @@ function clearDemoContextOnLocalInput() {
   }
 }
 
+function isSessionPending() {
+  return state.localSessionPending || state.fixturePending;
+}
+
+function isManifestPending() {
+  return state.localManifestPending || (state.fixturePending && state.fixtureHasSeal);
+}
+
+function cancelPendingFixture() {
+  if (!state.fixturePending) return;
+  state.fixtureSeq += 1;
+  state.fixturePending = false;
+  state.fixtureHasSeal = false;
+  if (!state.localSessionPending && !state.sessionBytes) {
+    el.sessionFileStatus.textContent = "No session loaded";
+  }
+  if (!state.localManifestPending && !state.manifestBytes) {
+    el.manifestFileStatus.textContent = "No seal manifest loaded";
+  }
+}
+
 function updateControls() {
   const ready = bridge.getStatus().initialized;
-  const sessionBlocked = !ready || state.sessionPending || state.fixturePending;
-  const verifyBlocked = sessionBlocked || state.manifestPending;
+  const sessPending = isSessionPending();
+  const manPending = isManifestPending();
+  const sessionBlocked = !ready || sessPending;
+  const verifyBlocked = sessionBlocked || manPending;
 
   el.btnInspect.disabled = sessionBlocked;
   el.btnNext.disabled = sessionBlocked;
@@ -193,30 +219,16 @@ function updateControls() {
   el.btnRunAll.disabled = verifyBlocked;
 
   el.dlSession.disabled = !(
-    !state.sessionPending &&
-    !state.fixturePending &&
+    !sessPending &&
     state.sessionValidated &&
     state.sessionBytes
   );
-  el.dlSeal.disabled = !(
-    !state.sessionPending &&
-    !state.fixturePending &&
-    state.lastSealRawBytes
-  );
-  el.dlAnalysisJson.disabled = !(
-    !state.sessionPending &&
-    !state.fixturePending &&
-    state.lastAnalysisJsonBytes
-  );
-  el.dlAnalysisMd.disabled = !(
-    !state.sessionPending &&
-    !state.fixturePending &&
-    state.lastAnalysisMdBytes
-  );
+  el.dlSeal.disabled = !(!sessPending && state.lastSealRawBytes);
+  el.dlAnalysisJson.disabled = !(!sessPending && state.lastAnalysisJsonBytes);
+  el.dlAnalysisMd.disabled = !(!sessPending && state.lastAnalysisMdBytes);
   const verifyFresh =
-    !state.sessionPending &&
-    !state.manifestPending &&
-    !state.fixturePending &&
+    !sessPending &&
+    !manPending &&
     Boolean(state.lastVerifyJsonBytes) &&
     state.lastVerifyEpochKey === currentVerifyKey();
   el.dlVerifyJson.disabled = !verifyFresh;
@@ -261,9 +273,11 @@ function triggerDownload(bytes, filename, mimeType) {
 
 async function initAll() {
   state.engineEpoch += 1;
-  state.sessionPending = false;
-  state.manifestPending = false;
+  state.anchorEditSeq += 1;
+  state.localSessionPending = false;
+  state.localManifestPending = false;
   state.fixturePending = false;
+  state.fixtureHasSeal = false;
   clearError();
   clearAllDerivedOutputs("Engine re-initializing; previous outputs cleared.");
   setEngineBadge("warn", "INITIALIZING");
@@ -328,10 +342,12 @@ async function loadSelectedFixture() {
   const myManifestSeq = ++state.manifestSeq;
   const myResetEpoch = state.resetEpoch;
   const myEngineEpoch = state.engineEpoch;
+  const startAnchorEditSeq = state.anchorEditSeq;
 
   state.fixturePending = true;
-  state.sessionPending = true;
-  state.manifestPending = Boolean(fx.seal_path);
+  state.fixtureHasSeal = Boolean(fx.seal_path);
+  state.localSessionPending = false;
+  state.localManifestPending = false;
   state.sessionValidated = false;
   state.sessionBytes = null;
   state.sessionName = null;
@@ -369,10 +385,9 @@ async function loadSelectedFixture() {
       if (!isCurrent()) return;
     }
 
-    // Atomic commit of fixture session + manifest + demo anchor
+    // Atomic commit of fixture session + manifest (+ demo anchor ONLY if user did not edit anchor during load)
     state.fixturePending = false;
-    state.sessionPending = false;
-    state.manifestPending = false;
+    state.fixtureHasSeal = false;
     state.activeFixtureId = fx.id;
     state.sessionBytes = sBytes;
     state.sessionName = `${fx.id}.session`;
@@ -388,12 +403,14 @@ async function loadSelectedFixture() {
       el.manifestFileStatus.textContent = "No seal manifest in fixture";
     }
 
-    if (fx.demo_expected_sha256) {
-      el.inputExpectedSha.value = fx.demo_expected_sha256;
-      state.anchorSource = "DEMO";
-    } else {
-      el.inputExpectedSha.value = "";
-      state.anchorSource = "NONE";
+    if (state.anchorEditSeq === startAnchorEditSeq) {
+      if (fx.demo_expected_sha256) {
+        el.inputExpectedSha.value = fx.demo_expected_sha256;
+        state.anchorSource = "DEMO";
+      } else {
+        el.inputExpectedSha.value = "";
+        state.anchorSource = "NONE";
+      }
     }
     el.fixtureDesc.textContent = fx.description;
     updateControls();
@@ -401,15 +418,14 @@ async function loadSelectedFixture() {
   } catch (err) {
     if (!isCurrent()) return;
     state.fixturePending = false;
-    state.sessionPending = false;
-    state.manifestPending = false;
+    state.fixtureHasSeal = false;
     state.sessionBytes = null;
     state.sessionName = null;
     state.manifestBytes = null;
     state.manifestName = null;
     state.activeFixtureId = null;
-    el.sessionFileStatus.textContent = "Fixture load failed";
-    el.manifestFileStatus.textContent = "Fixture load failed";
+    el.sessionFileStatus.textContent = "No session loaded";
+    el.manifestFileStatus.textContent = "No seal manifest loaded";
     clearAllDerivedOutputs("Fixture load failed; no partial state retained.");
     showError(`[network/FIXTURE_LOAD_ERROR] ${err && err.message ? err.message : err}`);
     updateControls();
@@ -420,16 +436,15 @@ async function handleSessionFileChange(evt) {
   const file = evt.target.files && evt.target.files[0];
   if (!file) return;
 
-  // Cancel any in-flight fixture load without touching the manifest slot
-  state.fixtureSeq += 1;
-  state.fixturePending = false;
+  // Cancel any in-flight fixture load and release its owned slots without touching local manifest
+  cancelPendingFixture();
   const mySessionSeq = ++state.sessionSeq;
   const myResetEpoch = state.resetEpoch;
   const myEngineEpoch = state.engineEpoch;
 
   clearDemoContextOnLocalInput();
   clearError();
-  state.sessionPending = true;
+  state.localSessionPending = true;
   state.sessionValidated = false;
   state.sessionBytes = null;
   state.sessionName = null;
@@ -443,7 +458,7 @@ async function handleSessionFileChange(evt) {
     myEngineEpoch === state.engineEpoch;
 
   if (file.size > MAX_SESSION_BYTES) {
-    state.sessionPending = false;
+    state.localSessionPending = false;
     el.sessionFileStatus.textContent = `Rejected: ${file.size} bytes > ${MAX_SESSION_BYTES}`;
     showError(
       `[validation/SESSION_TOO_LARGE] session file is ${file.size} bytes, above the application limit of ${MAX_SESSION_BYTES}`
@@ -455,7 +470,7 @@ async function handleSessionFileChange(evt) {
   try {
     const buf = await file.arrayBuffer();
     if (!isCurrent()) return;
-    state.sessionPending = false;
+    state.localSessionPending = false;
     state.sessionBytes = new Uint8Array(buf);
     state.sessionName = file.name || "investigation.session";
     el.sessionFileStatus.textContent = `${state.sessionName} (${state.sessionBytes.byteLength} bytes)`;
@@ -463,7 +478,7 @@ async function handleSessionFileChange(evt) {
     runInspect();
   } catch (err) {
     if (!isCurrent()) return;
-    state.sessionPending = false;
+    state.localSessionPending = false;
     state.sessionBytes = null;
     state.sessionName = null;
     state.sessionValidated = false;
@@ -478,16 +493,15 @@ async function handleManifestFileChange(evt) {
   const file = evt.target.files && evt.target.files[0];
   if (!file) return;
 
-  // Cancel any in-flight fixture load without touching the session slot
-  state.fixtureSeq += 1;
-  state.fixturePending = false;
+  // Cancel any in-flight fixture load and release its owned slots without touching local session
+  cancelPendingFixture();
   const myManifestSeq = ++state.manifestSeq;
   const myResetEpoch = state.resetEpoch;
   const myEngineEpoch = state.engineEpoch;
 
   clearDemoContextOnLocalInput();
   clearError();
-  state.manifestPending = true;
+  state.localManifestPending = true;
   state.manifestBytes = null;
   state.manifestName = null;
   el.manifestFileStatus.textContent = `Loading ${file.name || "manifest"}...`;
@@ -500,7 +514,7 @@ async function handleManifestFileChange(evt) {
     myEngineEpoch === state.engineEpoch;
 
   if (file.size > MAX_MANIFEST_BYTES) {
-    state.manifestPending = false;
+    state.localManifestPending = false;
     el.manifestFileStatus.textContent = `Rejected: ${file.size} bytes > ${MAX_MANIFEST_BYTES}`;
     invalidateVerifyState("Seal manifest exceeded size limit; previous verification cleared.");
     showError(
@@ -513,7 +527,7 @@ async function handleManifestFileChange(evt) {
   try {
     const buf = await file.arrayBuffer();
     if (!isCurrent()) return;
-    state.manifestPending = false;
+    state.localManifestPending = false;
     state.manifestBytes = new Uint8Array(buf);
     state.manifestName = file.name || "investigation.seal.json";
     el.manifestFileStatus.textContent = `${state.manifestName} (${state.manifestBytes.byteLength} bytes)`;
@@ -524,7 +538,7 @@ async function handleManifestFileChange(evt) {
     updateControls();
   } catch (err) {
     if (!isCurrent()) return;
-    state.manifestPending = false;
+    state.localManifestPending = false;
     state.manifestBytes = null;
     state.manifestName = null;
     el.manifestFileStatus.textContent = `Read failed: ${file.name || "manifest"}`;
@@ -535,6 +549,7 @@ async function handleManifestFileChange(evt) {
 }
 
 function handleExpectedShaInput() {
+  state.anchorEditSeq += 1;
   const trimmed = el.inputExpectedSha.value.trim();
   state.anchorSource = trimmed.length === 0 ? "NONE" : "USER";
   invalidateVerifyState("Expected SHA-256 input changed; run Verify Seal to re-verify.");
@@ -562,7 +577,7 @@ function renderEnvelope(env, summaryRows) {
 }
 
 function ensureSessionReady(opName) {
-  if (state.sessionPending || state.fixturePending) {
+  if (isSessionPending()) {
     showError(`[ui/INPUT_PENDING] Session input is still loading; cannot run ${opName}.`);
     return false;
   }
@@ -687,7 +702,7 @@ function runSeal() {
 
 function runVerify() {
   if (!ensureSessionReady("verify")) return null;
-  if (state.manifestPending) {
+  if (isManifestPending()) {
     showError("[ui/INPUT_PENDING] Seal manifest is still loading; cannot run verify.");
     return null;
   }
@@ -729,7 +744,7 @@ function runVerify() {
 
 function runFullSuite() {
   if (!ensureSessionReady("run_all")) return;
-  if (state.manifestPending) {
+  if (isManifestPending()) {
     showError("[ui/INPUT_PENDING] Seal manifest is still loading.");
     return;
   }
@@ -752,9 +767,11 @@ el.btnReset.addEventListener("click", () => {
   state.sessionSeq += 1;
   state.manifestSeq += 1;
   state.fixtureSeq += 1;
-  state.sessionPending = false;
-  state.manifestPending = false;
+  state.anchorEditSeq += 1;
+  state.localSessionPending = false;
+  state.localManifestPending = false;
   state.fixturePending = false;
+  state.fixtureHasSeal = false;
   state.anchorSource = "NONE";
   state.activeFixtureId = null;
   state.sessionBytes = null;
@@ -820,13 +837,16 @@ el.dlVerifyJson.addEventListener("click", () => {
 // Expose read-only UI state inspection for browser regression tests (no mutators)
 window.__FAULTTRAIL_UI_STATE__ = () => ({
   anchorSource: state.anchorSource,
+  anchorEditSeq: state.anchorEditSeq,
   activeFixtureId: state.activeFixtureId,
   sessionName: state.sessionName,
   sessionBytesLen: state.sessionBytes ? state.sessionBytes.byteLength : 0,
   manifestName: state.manifestName,
   manifestBytesLen: state.manifestBytes ? state.manifestBytes.byteLength : 0,
-  sessionPending: state.sessionPending,
-  manifestPending: state.manifestPending,
+  sessionPending: isSessionPending(),
+  manifestPending: isManifestPending(),
+  localSessionPending: state.localSessionPending,
+  localManifestPending: state.localManifestPending,
   fixturePending: state.fixturePending,
   hasVerifyCache: Boolean(state.lastVerifyJsonBytes),
   verifyFresh:

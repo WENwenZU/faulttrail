@@ -716,7 +716,7 @@ async function runPhase4A1StateRegression(distDir) {
       deferredMap.clear();
       out.G_same_slot_3way_race = "PASS";
 
-      // === H. Delayed fixture fetch vs local file selection ===
+      // === H. Delayed fixture fetch vs local file selection (strengthened: also checks other slot pending=false) ===
       const origFetch = window.fetch;
       let releaseFixtureFetch = null;
       window.fetch = function (url, opts) {
@@ -733,10 +733,13 @@ async function runPhase4A1StateRegression(distDir) {
       // User picks local Case B while Case E fixture is still in flight
       pickFile("file-session", "local_wins.session", caseBSess);
       await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending && window.__FAULTTRAIL_UI_STATE__().sessionName === "local_wins.session", "H: local session won");
+      const stHMid = window.__FAULTTRAIL_UI_STATE__();
+      assert(stHMid.fixturePending === false && stHMid.manifestPending === false, "H: cancelled fixture released manifestPending");
       releaseFixtureFetch();
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 40));
       window.fetch = origFetch;
-      assert(window.__FAULTTRAIL_UI_STATE__().sessionName === "local_wins.session", "H: late fixture did not overwrite local file");
+      const stHEnd = window.__FAULTTRAIL_UI_STATE__();
+      assert(stHEnd.sessionName === "local_wins.session" && !stHEnd.sessionPending && !stHEnd.manifestPending && !stHEnd.fixturePending, "H: late fixture did not overwrite local file or leave pending");
       out.H_fixture_vs_local_race = "PASS";
 
       // === I. Reset during pending read prevents late resurrection ===
@@ -860,9 +863,306 @@ async function runPhase4A1StateRegression(distDir) {
           }
         }
       }
+      // === Phase 4A.2: M1-M5 & N1-N7 (2 full rounds each with controlled async fetch/File resolution) ===
+      const fetchHook = (substr) => {
+        const entry = { intercepted: false, release: null, done: null };
+        const baseFetch = origFetch;
+        window.fetch = function (url, opts) {
+          if (typeof url === "string" && url.includes(substr) && !entry.intercepted) {
+            entry.intercepted = true;
+            let resOuter;
+            const p = new Promise((r) => { resOuter = r; });
+            entry.release = () => {
+              const realP = baseFetch.call(window, url, opts);
+              entry.done = realP.then(() => {}, () => {});
+              resOuter(realP);
+            };
+            return p;
+          }
+          return baseFetch.call(window, url, opts);
+        };
+        return entry;
+      };
+      const restoreFetch = () => { window.fetch = origFetch; };
+      const resetClean = () => {
+        document.getElementById("btn-reset").click();
+      };
+
+      const p4a2 = {
+        rounds: 2,
+        totalCaseRuns: 0,
+        failures: 0,
+        cases: {},
+      };
+
+      for (let round = 0; round < 2; round++) {
+        // --- M1: Delayed fixture seal fetch + user types 64 '1's -> user anchor preserved -> MISMATCH + Blob MISMATCH ---
+        p4a2.totalCaseRuns++;
+        try {
+          resetClean();
+          const h = fetchHook("case_a_located.seal.json");
+          document.getElementById("fixture-select").value = "case_a_located";
+          document.getElementById("btn-load-fixture").click();
+          await waitUntil(() => h.intercepted, "M1: seal fetch intercepted");
+          setExpectedSha("1".repeat(64));
+          h.release();
+          await h.done;
+          await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().fixturePending && window.__FAULTTRAIL_UI_STATE__().activeFixtureId === "case_a_located", "M1: fixture finished");
+          restoreFetch();
+          assert(document.getElementById("input-expected-sha").value === "1".repeat(64), "M1: user anchor preserved");
+          assert(window.__FAULTTRAIL_UI_STATE__().anchorSource === "USER", "M1: anchorSource=USER");
+          document.getElementById("btn-verify").click();
+          const envM1 = JSON.parse(document.getElementById("raw-output").textContent);
+          assert(envM1.exit_code === 7 && envM1.result.status === "CHANGED_OR_MISMATCH" && envM1.result.integrity.expected_anchor === "MISMATCH", "M1: verify MISMATCH");
+          lastDownload = null;
+          document.getElementById("dl-verify-json").click();
+          const dlM1 = JSON.parse((await lastDownload).text);
+          assert(dlM1.status === "CHANGED_OR_MISMATCH" && dlM1.integrity.expected_anchor === "MISMATCH", "M1: downloaded Blob MISMATCH");
+          p4a2.cases.M1_delayed_fixture_user_anchor_preserved = "PASS";
+        } catch (e) { restoreFetch(); p4a2.failures++; throw e; }
+
+        // --- M2: Delayed fixture seal fetch + user clears anchor -> stays empty, NONE, NOT_PROVIDED ---
+        p4a2.totalCaseRuns++;
+        try {
+          await loadFixture("case_a_located");
+          const h = fetchHook("case_a_located.seal.json");
+          document.getElementById("fixture-select").value = "case_a_located";
+          document.getElementById("btn-load-fixture").click();
+          await waitUntil(() => h.intercepted, "M2: seal fetch intercepted");
+          setExpectedSha("");
+          h.release();
+          await h.done;
+          await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().fixturePending && window.__FAULTTRAIL_UI_STATE__().activeFixtureId === "case_a_located", "M2: fixture finished");
+          restoreFetch();
+          assert(document.getElementById("input-expected-sha").value === "", "M2: cleared anchor stayed empty");
+          assert(window.__FAULTTRAIL_UI_STATE__().anchorSource === "NONE", "M2: anchorSource=NONE");
+          document.getElementById("btn-verify").click();
+          const envM2 = JSON.parse(document.getElementById("raw-output").textContent);
+          assert(envM2.exit_code === 0 && envM2.result.integrity.expected_anchor === "NOT_PROVIDED", "M2: NOT_PROVIDED");
+          p4a2.cases.M2_delayed_fixture_user_clear_preserved = "PASS";
+        } catch (e) { restoreFetch(); p4a2.failures++; throw e; }
+
+        // --- M3: Normal fixture load without editing anchor -> DEMO anchor filled -> MATCH ---
+        p4a2.totalCaseRuns++;
+        try {
+          resetClean();
+          await loadFixture("case_a_located");
+          assert(document.getElementById("input-expected-sha").value === "83265656253c102ae7932a9bcf3a6ffef7d1ec1f654746c921e0a780940bf090", "M3: demo anchor filled");
+          assert(window.__FAULTTRAIL_UI_STATE__().anchorSource === "DEMO", "M3: anchorSource=DEMO");
+          document.getElementById("btn-verify").click();
+          const envM3 = JSON.parse(document.getElementById("raw-output").textContent);
+          assert(envM3.exit_code === 0 && envM3.result.integrity.expected_anchor === "MATCH", "M3: MATCH");
+          p4a2.cases.M3_normal_fixture_demo_anchor_match = "PASS";
+        } catch (e) { p4a2.failures++; throw e; }
+
+        // --- M4: Multiple anchor edits during delayed fixture -> last edit wins ---
+        p4a2.totalCaseRuns++;
+        try {
+          resetClean();
+          const h = fetchHook("case_a_located.seal.json");
+          document.getElementById("fixture-select").value = "case_a_located";
+          document.getElementById("btn-load-fixture").click();
+          await waitUntil(() => h.intercepted, "M4: seal fetch intercepted");
+          setExpectedSha("1".repeat(64));
+          setExpectedSha("2".repeat(64));
+          setExpectedSha("3".repeat(64));
+          h.release();
+          await h.done;
+          await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().fixturePending && window.__FAULTTRAIL_UI_STATE__().activeFixtureId === "case_a_located", "M4: fixture finished");
+          restoreFetch();
+          assert(document.getElementById("input-expected-sha").value === "3".repeat(64), "M4: last edit won");
+          assert(window.__FAULTTRAIL_UI_STATE__().anchorSource === "USER", "M4: anchorSource=USER");
+          p4a2.cases.M4_multi_edit_last_wins = "PASS";
+        } catch (e) { restoreFetch(); p4a2.failures++; throw e; }
+
+        // --- M5: Edit anchor then Reset while fixture in flight -> stays empty after late response ---
+        p4a2.totalCaseRuns++;
+        try {
+          resetClean();
+          const h = fetchHook("case_a_located.seal.json");
+          document.getElementById("fixture-select").value = "case_a_located";
+          document.getElementById("btn-load-fixture").click();
+          await waitUntil(() => h.intercepted, "M5: seal fetch intercepted");
+          setExpectedSha("4".repeat(64));
+          document.getElementById("btn-reset").click();
+          h.release();
+          await h.done;
+          await new Promise((r) => setTimeout(r, 25));
+          restoreFetch();
+          const stM5 = window.__FAULTTRAIL_UI_STATE__();
+          assert(document.getElementById("input-expected-sha").value === "" && stM5.anchorSource === "NONE" && stM5.sessionName === null && stM5.manifestName === null && !stM5.fixturePending && !stM5.sessionPending && !stM5.manifestPending, "M5: reset kept clean");
+          p4a2.cases.M5_edit_then_reset_stays_empty = "PASS";
+        } catch (e) { restoreFetch(); p4a2.failures++; throw e; }
+
+        // --- N1: Delayed fixture seal fetch + local session ONLY -> manifestPending=false, session usable ---
+        p4a2.totalCaseRuns++;
+        try {
+          await loadFixture("case_a_located");
+          document.getElementById("btn-verify").click();
+          const h = fetchHook("case_a_located.seal.json");
+          document.getElementById("fixture-select").value = "case_a_located";
+          document.getElementById("btn-load-fixture").click();
+          await waitUntil(() => h.intercepted, "N1: seal fetch intercepted");
+          pickFile("file-session", "local_n1.session", caseBSess);
+          await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending && window.__FAULTTRAIL_UI_STATE__().sessionName === "local_n1.session", "N1: local session ready");
+          h.release();
+          await h.done;
+          await new Promise((r) => setTimeout(r, 25));
+          restoreFetch();
+          const stN1 = window.__FAULTTRAIL_UI_STATE__();
+          assert(!stN1.fixturePending && !stN1.sessionPending && !stN1.manifestPending, "N1: no orphaned pending");
+          assert(stN1.sessionName === "local_n1.session" && stN1.manifestName === null, "N1: names exact");
+          assert(document.getElementById("manifest-file-status").textContent === "No seal manifest loaded", "N1: manifest status reset");
+          assert(!stN1.hasVerifyCache && document.getElementById("dl-verify-json").disabled === true, "N1: old verify invalidated");
+          assert(document.getElementById("btn-analyze").disabled === false && document.getElementById("btn-seal").disabled === false, "N1: session ops enabled");
+          document.getElementById("btn-analyze").click();
+          assert(JSON.parse(document.getElementById("raw-output").textContent).result.conflicts.total_observation_pairs === 3, "N1: analyze works on local_n1");
+          p4a2.cases.N1_delayed_seal_local_session_only = "PASS";
+        } catch (e) { restoreFetch(); p4a2.failures++; throw e; }
+
+        // --- N2: Delayed fixture seal fetch + local manifest ONLY -> sessionPending=false ---
+        p4a2.totalCaseRuns++;
+        try {
+          resetClean();
+          const h = fetchHook("case_a_located.seal.json");
+          document.getElementById("fixture-select").value = "case_a_located";
+          document.getElementById("btn-load-fixture").click();
+          await waitUntil(() => h.intercepted, "N2: seal fetch intercepted");
+          pickFile("file-manifest", "local_n2.json", caseBSeal);
+          await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending && window.__FAULTTRAIL_UI_STATE__().manifestName === "local_n2.json", "N2: local manifest ready");
+          h.release();
+          await h.done;
+          await new Promise((r) => setTimeout(r, 25));
+          restoreFetch();
+          const stN2 = window.__FAULTTRAIL_UI_STATE__();
+          assert(!stN2.fixturePending && !stN2.sessionPending && !stN2.manifestPending, "N2: no orphaned pending");
+          assert(stN2.sessionName === null && stN2.manifestName === "local_n2.json", "N2: names exact");
+          assert(document.getElementById("session-file-status").textContent === "No session loaded", "N2: session status reset");
+          assert(!stN2.hasVerifyCache && document.getElementById("dl-verify-json").disabled === true, "N2: verify disabled");
+          p4a2.cases.N2_delayed_seal_local_manifest_only = "PASS";
+        } catch (e) { restoreFetch(); p4a2.failures++; throw e; }
+
+        // --- N3: Delayed fixture SESSION fetch -> local session only, then local manifest only ---
+        p4a2.totalCaseRuns++;
+        try {
+          resetClean();
+          const h3a = fetchHook("case_a_located.session");
+          document.getElementById("fixture-select").value = "case_a_located";
+          document.getElementById("btn-load-fixture").click();
+          await waitUntil(() => h3a.intercepted, "N3a: session fetch intercepted");
+          pickFile("file-session", "local_n3a.session", caseBSess);
+          await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending && window.__FAULTTRAIL_UI_STATE__().sessionName === "local_n3a.session", "N3a: local session ready");
+          h3a.release();
+          await h3a.done;
+          await new Promise((r) => setTimeout(r, 20));
+          restoreFetch();
+          let st3 = window.__FAULTTRAIL_UI_STATE__();
+          assert(!st3.fixturePending && !st3.sessionPending && !st3.manifestPending && st3.sessionName === "local_n3a.session" && st3.manifestName === null, "N3a: clean");
+
+          resetClean();
+          const h3b = fetchHook("case_a_located.session");
+          document.getElementById("fixture-select").value = "case_a_located";
+          document.getElementById("btn-load-fixture").click();
+          await waitUntil(() => h3b.intercepted, "N3b: session fetch intercepted");
+          pickFile("file-manifest", "local_n3b.json", caseBSeal);
+          await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending && window.__FAULTTRAIL_UI_STATE__().manifestName === "local_n3b.json", "N3b: local manifest ready");
+          h3b.release();
+          await h3b.done;
+          await new Promise((r) => setTimeout(r, 20));
+          restoreFetch();
+          st3 = window.__FAULTTRAIL_UI_STATE__();
+          assert(!st3.fixturePending && !st3.sessionPending && !st3.manifestPending && st3.sessionName === null && st3.manifestName === "local_n3b.json", "N3b: clean");
+          p4a2.cases.N3_delayed_session_each_local_slot = "PASS";
+        } catch (e) { restoreFetch(); p4a2.failures++; throw e; }
+
+        // --- N4: Delayed fixture + BOTH local slots start concurrently ---
+        p4a2.totalCaseRuns++;
+        try {
+          resetClean();
+          const h = fetchHook("case_a_located.seal.json");
+          document.getElementById("fixture-select").value = "case_a_located";
+          document.getElementById("btn-load-fixture").click();
+          await waitUntil(() => h.intercepted, "N4: seal fetch intercepted");
+          const rS = deferFile("n4_both.session");
+          const rM = deferFile("n4_both.json");
+          pickFile("file-session", "n4_both.session", caseBSess);
+          pickFile("file-manifest", "n4_both.json", caseBSeal);
+          h.release();
+          await h.done;
+          rM();
+          await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending, "N4: manifest finished");
+          assert(window.__FAULTTRAIL_UI_STATE__().sessionPending === true, "N4: session still pending until rS");
+          rS();
+          await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending, "N4: session finished");
+          deferredMap.clear();
+          restoreFetch();
+          const stN4 = window.__FAULTTRAIL_UI_STATE__();
+          assert(!stN4.fixturePending && !stN4.sessionPending && !stN4.manifestPending && stN4.sessionName === "n4_both.session" && stN4.manifestName === "n4_both.json", "N4: both local files active");
+          document.getElementById("btn-verify").click();
+          assert(JSON.parse(document.getElementById("raw-output").textContent).result.status === "VERIFIED", "N4: verified");
+          p4a2.cases.N4_delayed_fixture_both_local_concurrent = "PASS";
+        } catch (e) { deferredMap.clear(); restoreFetch(); p4a2.failures++; throw e; }
+
+        // --- N5: Local file read fails, then late fixture response arrives -> late fixture does not resurrect ---
+        p4a2.totalCaseRuns++;
+        try {
+          resetClean();
+          const h = fetchHook("case_a_located.seal.json");
+          document.getElementById("fixture-select").value = "case_a_located";
+          document.getElementById("btn-load-fixture").click();
+          await waitUntil(() => h.intercepted, "N5: seal fetch intercepted");
+          rejectSet.add("n5_fail.session");
+          pickFile("file-session", "n5_fail.session", caseBSess);
+          await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending && document.getElementById("error-box").textContent.includes("READ_ERROR"), "N5: read error");
+          rejectSet.delete("n5_fail.session");
+          h.release();
+          await h.done;
+          await new Promise((r) => setTimeout(r, 25));
+          restoreFetch();
+          const stN5 = window.__FAULTTRAIL_UI_STATE__();
+          assert(!stN5.fixturePending && !stN5.sessionPending && !stN5.manifestPending && stN5.sessionName === null && stN5.manifestName === null, "N5: late fixture did not resurrect after local failure");
+          p4a2.cases.N5_local_read_fail_late_fixture_ignored = "PASS";
+        } catch (e) { rejectSet.delete("n5_fail.session"); restoreFetch(); p4a2.failures++; throw e; }
+
+        // --- N6: Local manifest alone after cancelled fixture, then supply local session -> real VERIFIED ---
+        p4a2.totalCaseRuns++;
+        try {
+          resetClean();
+          const h = fetchHook("case_a_located.seal.json");
+          document.getElementById("fixture-select").value = "case_a_located";
+          document.getElementById("btn-load-fixture").click();
+          await waitUntil(() => h.intercepted, "N6: seal fetch intercepted");
+          pickFile("file-manifest", "n6.seal.json", caseBSeal);
+          await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending && window.__FAULTTRAIL_UI_STATE__().manifestName === "n6.seal.json", "N6: manifest ready");
+          h.release();
+          await h.done;
+          restoreFetch();
+          pickFile("file-session", "n6.session", caseBSess);
+          await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().sessionPending && window.__FAULTTRAIL_UI_STATE__().sessionName === "n6.session", "N6: session ready");
+          document.getElementById("btn-verify").click();
+          const envN6 = JSON.parse(document.getElementById("raw-output").textContent);
+          assert(envN6.exit_code === 0 && envN6.result.status === "VERIFIED" && envN6.result.integrity.expected_anchor === "NOT_PROVIDED", "N6: paired verify VERIFIED");
+          p4a2.cases.N6_supply_other_slot_verifies = "PASS";
+        } catch (e) { restoreFetch(); p4a2.failures++; throw e; }
+
+        // --- N7: Reset then load a complete fixture cleanly ---
+        p4a2.totalCaseRuns++;
+        try {
+          resetClean();
+          await loadFixture("case_b_conflict");
+          const stN7 = window.__FAULTTRAIL_UI_STATE__();
+          assert(!stN7.fixturePending && !stN7.sessionPending && !stN7.manifestPending && stN7.activeFixtureId === "case_b_conflict" && stN7.anchorSource === "DEMO", "N7: fixture loaded cleanly after reset");
+          document.getElementById("btn-verify").click();
+          const envN7 = JSON.parse(document.getElementById("raw-output").textContent);
+          assert(envN7.exit_code === 0 && envN7.result.status === "VERIFIED" && envN7.result.integrity.expected_anchor === "MATCH", "N7: verified MATCH");
+          p4a2.cases.N7_reset_then_full_fixture = "PASS";
+        } catch (e) { p4a2.failures++; throw e; }
+      }
+
       File.prototype.arrayBuffer = origArrayBuffer;
       HTMLAnchorElement.prototype.click = origAnchorClick;
       out.L_controlled_delay_concurrency = { runs: concurrentRuns, failures: concurrentFailures };
+      out.phase4A2_M1_M5_N1_N7 = p4a2;
       return out;
     })()`);
 
