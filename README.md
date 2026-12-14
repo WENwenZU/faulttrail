@@ -1,11 +1,13 @@
 # FaultTrail
 
+[![CI](https://github.com/WENwenZU/faulttrail/actions/workflows/check.yml/badge.svg)](https://github.com/WENwenZU/faulttrail/actions/workflows/check.yml)
+
 基于线性提交序列（如 `git log --first-parent`）的可重放回归定位、规范证据封存、矛盾观察分析与纯本地浏览器 Wasm 调查工作台。
 
 - **GitHub 仓库**：<https://github.com/WENwenZU/faulttrail>
-- **GitHub Actions**：<https://github.com/WENwenZU/faulttrail/actions>
-- **计划 GitHub Pages 地址**（当前尚未部署，留待 Phase 5B/5C）：<https://wenwenzu.github.io/faulttrail/>
-- **Mooncakes 模块名**：`WENwenZU/faulttrail`（历史公开版本 `0.1.0`，当前本地候选版本 `0.2.0`，尚未发布至注册表）
+- **托管 CI（GitHub Actions）**：<https://github.com/WENwenZU/faulttrail/actions>
+- **在线演示工作台（GitHub Pages）**：<https://wenwenzu.github.io/faulttrail/>
+- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.0`；历史公开版本 `0.1.0`）
 - **许可证**：Apache-2.0
 
 ---
@@ -25,7 +27,7 @@
 
 ## 0.1.0 已有基础与 0.2.0 十二月增量对照
 
-| 能力维度 | 0.1.0 历史基础（基线 `fa12873`） | 0.2.0 本地候选增量（十二月） | 对应入口 / 证据 |
+| 能力维度 | 0.1.0 历史基础（基线 `fa12873`） | 0.2.0 十二月增量 | 对应入口 / 证据 |
 | :--- | :--- | :--- | :--- |
 | 工具链与检查 | `moonc 0.10.18` | 迁移至 `moonc v1.0.0-rc2+ca74ebe6d`，JS/Wasm `--deny-warn` 零警告 | `.github/workflows/check.yml` |
 | 线性回归定位 | `version/`、`engine/`、`session/`、`sessionfile/`、`gitimport/`、`gitio/` | 完整保留 0.1.0 判定语义、退出码与旧会话读取重放兼容 | `crosscheck/`、`examples/first_parent` |
@@ -163,7 +165,7 @@ let decoded = @seal.decode_manifest_bytes(encoded).unwrap()
 let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.digests.seal_sha256))
 ```
 
-> 历史公开版本 `0.1.0` 已发布于 Mooncakes；`0.2.0` 当前为本地发布候选，正式注册表安装命令待 `0.2.0` 发布后再启用。
+> 历史版本 `0.1.0` 已在 Mooncakes 公开；在注册表提供 `0.2.0` 版本后，可通过 `moon add WENwenZU/faulttrail@0.2.0` 或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.0"` 引入对应版本。
 
 ---
 

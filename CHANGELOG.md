@@ -2,9 +2,9 @@
 
 本文件记录 `WENwenZU/faulttrail` 各版本的真实能力演变。
 
-## 0.2.0（本地发布候选，十二月增量）
+## 0.2.0（十二月增量）
 
-> 注：`0.2.0` 当前处于本地发布候选准备阶段，尚未在 Mooncakes 正式发布，GitHub Pages 亦尚未公开部署。
+> 模块：`WENwenZU/faulttrail` · 文档对应版本：`0.2.0` · 许可证：`Apache-2.0` · 线上演示工作台：<https://wenwenzu.github.io/faulttrail/>
 
 ### 工具链、工程规范与 CLI 加固（Phase 1）
 - 正式迁移至 MoonBit RC2 工具链（`moonc v1.0.0-rc2+ca74ebe6d`），修复废弃 `derive(...)` 等语法，双后端（JS / Wasm）`moon check --deny-warn` 零警告通过。
