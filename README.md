@@ -183,6 +183,13 @@ let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.dige
 
 ---
 
+## 读取结果与切换会话
+
+- 当引擎仍能给出候选位置但观察额度已用完时，`next --json` 保留 `need-observation` 和退出码 0，同时返回 `observation_budget_exhausted=true`、`can_record=false`。撤回不返还额度。存在冲突时请先人工复核，即使某个位置仍符合尝试次数限制。
+- Markdown 分析报告与 JSON 一样列出观察预算、步数预算的耗尽状态和 `suggestions_truncated`。默认最多显示 32 条建议，第 33 条触发截断提示。
+- CLI 和工作台按最终 UTF-8 清单字节数（含末尾换行）检查 8 MiB 上限，超限时停止写入或下载。读取 v1 清单时还会核对 `sequence.fnv1a64_digest` 与提交序列是否一致。
+- 核验时，重排伴随增删可能改变同一编号指向的观察。重复事件可能有多种配对方式，请对照事件顺序和撤回对象。导入本地会话会清除演示清单和演示摘要，保留手动选择的清单与手动填写的摘要。
+
 ## 测试与工程复现方法
 
 前提条件：MoonBit RC2 工具链（`moonc v1.0.0-rc2+ca74ebe6d`）、Node.js（推荐 `24.21.0`，>= 22）、本机 Chrome 或 Edge（可通过 `FAULTTRAIL_BROWSER` 指定路径），无需 `npm install`。

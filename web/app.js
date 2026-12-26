@@ -52,6 +52,7 @@ const state = {
   sessionName: null,
   sessionValidated: false,
   manifestBytes: null,
+  manifestSource: "NONE",
   manifestName: null,
 
   // Latest Wasm results for workbench visual modules
@@ -324,7 +325,17 @@ function clearAllDerivedOutputs(reasonText) {
   renderWorkbench();
 }
 
+function clearManifest() {
+  state.manifestSource = "NONE";
+  state.manifestBytes = null;
+  state.manifestName = null;
+}
+
 function clearDemoContextOnLocalInput() {
+  if (state.manifestSource === "DEMO") {
+    clearManifest();
+    el.manifestFileStatus.textContent = "No seal manifest loaded";
+  }
   const hadDemoAnchor = state.anchorSource === "DEMO";
   state.activeFixtureId = null;
   el.fixtureSelect.value = "";
@@ -487,8 +498,7 @@ async function initAll({ autoLoadDefault = false } = {}) {
   state.sessionBytes = null;
   state.sessionName = null;
   state.sessionValidated = false;
-  state.manifestBytes = null;
-  state.manifestName = null;
+  clearManifest();
 
   el.fileSession.value = "";
   el.fileManifest.value = "";
@@ -579,8 +589,7 @@ async function loadSelectedFixture() {
   state.sessionValidated = false;
   state.sessionBytes = null;
   state.sessionName = null;
-  state.manifestBytes = null;
-  state.manifestName = null;
+  clearManifest();
   state.activeFixtureId = null;
 
   clearError();
@@ -623,12 +632,12 @@ async function loadSelectedFixture() {
     el.sessionFileStatus.textContent = `${state.sessionName} (${sBytes.byteLength} bytes)`;
 
     if (mBytes) {
+      state.manifestSource = "DEMO";
       state.manifestBytes = mBytes;
       state.manifestName = `${fx.id}.seal.json`;
       el.manifestFileStatus.textContent = `${state.manifestName} (${mBytes.byteLength} bytes)`;
     } else {
-      state.manifestBytes = null;
-      state.manifestName = null;
+      clearManifest();
       el.manifestFileStatus.textContent = "No seal manifest in fixture";
     }
 
@@ -661,8 +670,7 @@ async function loadSelectedFixture() {
     state.fixtureHasSeal = false;
     state.sessionBytes = null;
     state.sessionName = null;
-    state.manifestBytes = null;
-    state.manifestName = null;
+    clearManifest();
     state.activeFixtureId = null;
     el.sessionFileStatus.textContent = "No session loaded";
     el.manifestFileStatus.textContent = "No seal manifest loaded";
@@ -740,8 +748,7 @@ async function handleManifestFileChange(evt) {
   clearDemoContextOnLocalInput();
   clearError();
   state.localManifestPending = true;
-  state.manifestBytes = null;
-  state.manifestName = null;
+  clearManifest();
   el.manifestFileStatus.textContent = `Loading ${file.name || "manifest"}...`;
   invalidateVerifyState(`Loading seal manifest ${file.name || "file"}; previous verification cleared.`);
 
@@ -765,6 +772,7 @@ async function handleManifestFileChange(evt) {
     const buf = await file.arrayBuffer();
     if (!isCurrent()) return;
     state.localManifestPending = false;
+    state.manifestSource = "USER";
     state.manifestBytes = new Uint8Array(buf);
     state.manifestName = file.name || "investigation.seal.json";
     el.manifestFileStatus.textContent = `${state.manifestName} (${state.manifestBytes.byteLength} bytes)`;
@@ -775,8 +783,7 @@ async function handleManifestFileChange(evt) {
   } catch (err) {
     if (!isCurrent()) return;
     state.localManifestPending = false;
-    state.manifestBytes = null;
-    state.manifestName = null;
+    clearManifest();
     el.manifestFileStatus.textContent = `Read failed: ${file.name || "manifest"}`;
     invalidateVerifyState("Seal manifest read failed; previous verification cleared.");
     showError(`[file_api/READ_ERROR] ${err && err.message ? err.message : err}`);
@@ -855,6 +862,7 @@ function runNext() {
   const r = env.result || {};
   renderEnvelope(env, [
     ["Operation", "next"],
+    ...(r.can_record === false ? [["记录限制", "观察预算已耗尽，无法追加记录。撤回不恢复额度。"]] : []),
     ["Exit Code", String(env.exit_code)],
     ["Outcome", r.outcome],
     ["Commit", r.commit || (r.next ? r.next.commit : "n/a")],
@@ -1051,8 +1059,7 @@ el.btnReset.addEventListener("click", () => {
   state.sessionBytes = null;
   state.sessionName = null;
   state.sessionValidated = false;
-  state.manifestBytes = null;
-  state.manifestName = null;
+  clearManifest();
   el.fileSession.value = "";
   el.fileManifest.value = "";
   el.inputExpectedSha.value = "";
@@ -1125,6 +1132,7 @@ window.__FAULTTRAIL_UI_STATE__ = () => ({
   sessionName: state.sessionName,
   sessionBytesLen: state.sessionBytes ? state.sessionBytes.byteLength : 0,
   manifestName: state.manifestName,
+  manifestSource: state.manifestSource,
   manifestBytesLen: state.manifestBytes ? state.manifestBytes.byteLength : 0,
   sessionPending: isSessionPending(),
   manifestPending: isManifestPending(),

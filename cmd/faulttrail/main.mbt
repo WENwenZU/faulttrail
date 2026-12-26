@@ -647,9 +647,9 @@ fn cmd_next(args : Array[String]) -> Int32 {
     None => false
   }
   if as_json {
-    println(outcome_json(outcome))
+    println(@bridge.next_result_json(file, outcome))
   } else {
-    print_outcome(outcome)
+    print_outcome(outcome, file.session)
   }
   outcome_exit(outcome)
 }
@@ -869,7 +869,13 @@ fn cmd_seal(args : Array[String]) -> Int32 {
       return EXIT_INPUT
     }
   }
-  let encoded = @seal.encode_manifest(manifest)
+  let encoded = match @seal.encode_manifest_checked(manifest) {
+    Ok(text) => text
+    Err(e) => {
+      println("error: \{e.message()}")
+      return EXIT_INPUT
+    }
+  }
   match write_report(session_path, out_path, encoded) {
     Err(error) => {
       println("error: \{error}")

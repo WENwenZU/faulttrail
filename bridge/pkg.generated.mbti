@@ -4,6 +4,7 @@ package "WENwenZU/faulttrail/bridge"
 import {
   "WENwenZU/faulttrail/engine",
   "WENwenZU/faulttrail/seal",
+  "WENwenZU/faulttrail/sessionfile",
 }
 
 // Values
@@ -56,6 +57,8 @@ pub fn json_escape(String) -> String
 pub fn json_quoted(String) -> String
 
 pub fn next_json(Bytes) -> String
+
+pub fn next_result_json(@sessionfile.SessionFile, @engine.Outcome) -> String
 
 pub fn outcome_exit_code(@engine.Outcome) -> Int32
 

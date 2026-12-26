@@ -52,7 +52,7 @@ const REASON_ZH = {
 };
 
 const GUIDANCE_ZH = {
-  eligible_under_attempt_limit: "允许引擎在当前策略下继续测试",
+  eligible_under_attempt_limit: "该位置符合尝试次数限制",
   manual_review_required: "仅建议人工复核或重跑（不自动执行）",
   blocked_by_retry_forbidden: "受 may_retry=false 阻断，需人工复核",
   blocked_by_attempt_limit: "已达 attempt_limit 上限，需人工复核",
@@ -69,6 +69,7 @@ export function formatOutcomeShort(outcomeObj) {
     return `已定位 ${c} (#${idx})`;
   }
   if (kind === "need-observation") {
+    if (outcomeObj.can_record === false) return "观察预算已耗尽，无法追加记录（撤回不恢复额度）";
     const n = outcomeObj.next;
     return n ? `待观察 ${n.commit} (#${n.index})` : "待继续观察";
   }
@@ -619,6 +620,7 @@ export function renderRetestPanel(container, ctx, callbacks) {
   }
 
   const budgetFlags = [];
+  if (ret.has_conflict) budgetFlags.push("存在证据冲突，请先人工处理。局部测试资格不代表可以立即执行。");
   if (ret.observation_budget_exhausted) budgetFlags.push("观察预算已耗尽（OBSERVATION_BUDGET_EXHAUSTED）");
   if (ret.step_budget_exhausted) budgetFlags.push("步数预算已耗尽（ENGINE_STEP_BUDGET_EXHAUSTED）");
   if (ret.suggestions_truncated) budgetFlags.push("复测建议列表已截断（suggestions_truncated=true）");
@@ -651,8 +653,8 @@ export function renderRetestPanel(container, ctx, callbacks) {
     hdr.appendChild(
       el(
         "span",
-        `pill ${s.engine_auto_testable ? "st-good" : "st-mixed"}`,
-        s.engine_auto_testable ? "允许引擎自动继续" : "仅人工复核 / 受限"
+        `pill ${s.engine_auto_testable && !ret.has_conflict ? "st-good" : "st-mixed"}`,
+        ret.has_conflict ? "先人工处理冲突" : s.engine_auto_testable ? "符合继续测试条件" : "仅人工复核 / 受限"
       )
     );
     card.appendChild(hdr);

@@ -471,6 +471,7 @@ async function main() {
     await loadFx("case_d_obs_budget");
     const d3 = await browser.evaluate(`({ text: document.getElementById("pane-retest").textContent, auto: document.querySelector(".retest-card")?.dataset.autoTestable })`);
     assert(d3.text.includes("OBSERVATION_BUDGET_EXHAUSTED") && d3.text.includes("max_observations=2") && d3.auto === "false", "11: D3 obs budget & limits");
+    assert(await browser.evaluate(`document.querySelector("#overview-grid").textContent.includes("无法追加记录")`), "W2: blocked next");
     mark("11_retry_forbidden_and_budgets", "D1/D2(incomplete=warn)/D3 PASS");
 
     // 13 & 15. Exact 6-case verification matrix (Case A & Case C x {correct, wrong, empty}) + Screenshot 3
@@ -593,8 +594,52 @@ async function main() {
       }
     };
 
+    const fixtureBytes = name => fs.readFileSync(path.join(repoRoot, "web", "fixtures", name));
+    const budget = fixtureBytes("case_d_obs_budget.session").toString();
+    const click = id => browser.evaluate(`document.getElementById("${id}").click()`);
+    const uiState = () => browser.evaluate("window.__FAULTTRAIL_UI_STATE__()");
+    for (const limit of [3, 4]) {
+      const text = budget.replace("limits 2 ", `limits ${limit} `).replace("events 2", "events 4")
+        .replace("\nend", "\nrecord 2 1 passed 1 0\nretract 2\nend");
+      const file = path.join(tmpDir, `limit-${limit}.session`);
+      fs.writeFileSync(file, text);
+      const next = runCli(cliJs, ["next", "--session", file]);
+      assert(next.exitCode === 0 && next.stdout.includes("cannot record") === (limit === 3), "W2: CLI after retraction");
+      await pickLocal("file-session", path.basename(file), Buffer.from(text));
+      await click("btn-next");
+      assert(await browser.evaluate(`document.querySelector("#overview-grid").textContent.includes("无法追加记录")`) === (limit === 3), "W2: UI after retraction");
+    }
+    const longSeq = path.join(tmpDir, "long.seq");
+    const longFile = path.join(tmpDir, "long.session");
+    fs.writeFileSync(longSeq, "x".repeat(66000) + "\ny\n");
+    assert(runCli(cliJs, ["start", "--sequence", longSeq, "--session", longFile]).exitCode === 0, "W3: long sequence");
+    const records = Array.from({ length: 128 }, (_, i) => `record ${i} 0 passed ${i + 1} 0`);
+    const large = fs.readFileSync(longFile, "utf8").replace("events 0", ["events 128", ...records].join("\n"));
+    await pickLocal("file-session", "long.session", Buffer.from(large));
+    await click("btn-seal");
+    assert(await browser.evaluate(`document.querySelector("#dl-seal").disabled && document.body.textContent.includes("MANIFEST_TOO_LARGE")`), "W3: oversized download blocked");
+    await loadFx("case_a_located");
+    await pickLocal("file-session", "local.session", Buffer.from(budget.replace("limits 2 ", "limits 3 ")));
+    await click("btn-run-all");
+    const local = await uiState();
+    assert(local.manifestSource === "NONE" && !local.manifestBytesLen && !local.hasVerifyCache && local.anchorSource === "NONE", "W7: run all drops demo");
+    assert(await browser.evaluate(`document.querySelector("#overview-grid").textContent.includes("待观察") && document.querySelector("#pane-retest").textContent.includes("符合继续测试条件")`), "W2/W4: actionable when capacity remains");
+    await click("btn-verify");
+    assert(await browser.evaluate(`document.querySelector("#error-box").textContent.includes("NO_MANIFEST")`), "W7: single verify without manifest");
+    await loadFx("case_a_located");
+    await click("btn-verify");
+    const demo = await uiState();
+    assert(demo.manifestSource === "DEMO" && demo.anchorSource === "DEMO" && demo.verifyFresh, "W7: demo restored");
+    await pickLocal("file-manifest", "case_a_located.seal.json", fixtureBytes("case_a_located.seal.json"));
+    await pickLocal("file-session", "a.session", fixtureBytes("case_a_located.session"));
+    await click("btn-run-all");
+    const user = await uiState();
+    assert(user.manifestSource === "USER" && user.verifyFresh && user.anchorSource === "NONE", "W7: same-name user manifest retained");
+    await loadFx("case_a_located");
+
     // 08. Non-singleton evidence gap [1, 3]
     await pickLocal("file-session", "gap.session", dyn.gap);
+    assert(await browser.evaluate(`document.querySelector('#pane-retest [data-auto-testable="true"]')?.textContent.includes("先人工处理冲突")`), "W4: conflict takes precedence over local eligibility");
     const st08 = await browser.evaluate(`document.getElementById("pane-transitions").textContent`);
     assert(st08.includes("[1, 3]") && st08.includes("存在中间证据缺口"), "08: non-singleton gap [1, 3] rendered");
     mark("08_evidence_gap_non_singleton");

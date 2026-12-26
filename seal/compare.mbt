@@ -761,17 +761,60 @@ fn compare_events(
     )
     return
   }
+  // Prefer a complete in-order embedding, even when a duplicate was inserted
+  // before its original occurrence. Absolute shifts do not imply a reorder.
+  let bs = Array::makei(bw, i => event_business_sig(baseline[p + i]))
+  let cs = Array::makei(cw, i => event_business_sig(current[p + i]))
+  let (short, long) = if bw < cw { (bs, cs) } else { (cs, bs) }
+  let mut cursor = 0
+  let extras = []
+  for i, sig in long {
+    if cursor < short.length() && short[cursor] == sig {
+      cursor += 1
+    } else {
+      extras.push(i)
+    }
+  }
+  if cursor == short.length() {
+    for i in extras {
+      if bw < cw {
+        emit_event_added(current[p + i], diffs, truncated)
+      } else {
+        emit_event_removed(baseline[p + i], diffs, truncated)
+      }
+    }
+    return
+  }
   let used_cur : Array[Bool] = Array::make(cw, false)
   let matched_base : Array[Bool] = Array::make(bw, false)
+  let mut last = -1
+  let mut reordered = false
   for bi = 0; bi < bw; bi = bi + 1 {
-    let bsig = event_business_sig(baseline[p + bi])
     for ci = 0; ci < cw; ci = ci + 1 {
-      if !used_cur[ci] && event_business_sig(current[p + ci]) == bsig {
+      if !used_cur[ci] && cs[ci] == bs[bi] {
+        if ci < last {
+          reordered = true
+        }
+        last = ci
         used_cur[ci] = true
         matched_base[bi] = true
         break
       }
     }
+  }
+  if reordered {
+    push_diff(
+      diffs,
+      make_diff(
+        EventReordered,
+        "events",
+        "shared events changed relative order in baseline \{p}..\{b_end} vs current \{p}..\{c_end}. Exact movement may be ambiguous with duplicates. Recheck retraction targets because observation IDs follow record order.",
+        baseline_event_pos=Some(p),
+        current_event_pos=Some(p),
+        field=Some("order"),
+      ),
+      truncated,
+    )
   }
   for bi = 0; bi < bw; bi = bi + 1 {
     if !matched_base[bi] {

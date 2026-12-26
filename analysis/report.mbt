@@ -353,6 +353,9 @@ pub fn analysis_report_markdown(report : AnalysisReport) -> String {
     "engine_outcome: \{report.engine_outcome_kind}; monotone_feasible: \{j_bool(report.monotone_feasible)}; has_sufficient_endpoints: \{j_bool(report.has_sufficient_endpoints)}; incomplete: \{j_bool(report.incomplete)}\n\n",
   )
 
+  out.write_string(
+    "observation_budget_exhausted: \{j_bool(report.observation_budget_exhausted)} · step_budget_exhausted: \{j_bool(report.step_budget_exhausted)}\n\n",
+  )
   out.write_string("## Commit distribution\n\n")
   out.write_string(
     "| index | commit | class | active | retracted | passed | failed | build-failed | timed-out | skipped | undetermined | direct conflict |\n",
@@ -412,6 +415,9 @@ pub fn analysis_report_markdown(report : AnalysisReport) -> String {
   }
 
   out.write_string("\n## Retest suggestions\n\n")
+  out.write_string(
+    "suggestion_count: \{report.suggestions.length()} · suggestions_truncated: \{j_bool(report.suggestions_truncated)}\n\n",
+  )
   if report.suggestions.length() == 0 {
     out.write_string("No retest suggestions.\n")
   } else {

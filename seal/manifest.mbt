@@ -400,6 +400,20 @@ pub fn encode_manifest_bytes(manifest : SealManifest) -> Bytes {
   utf8_bytes(encode_manifest(manifest))
 }
 
+///|
+/// Encode a v1 artifact for CLI or browser export, including its final LF.
+pub fn encode_manifest_checked(
+  manifest : SealManifest,
+) -> Result[String, ManifestError] {
+  let text = encode_manifest(manifest)
+  let size = utf8_bytes(text).length()
+  if size > MAX_MANIFEST_BYTES {
+    Err(TooLarge(size, MAX_MANIFEST_BYTES))
+  } else {
+    Ok(text)
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Strict manifest decoding
 // ---------------------------------------------------------------------------
@@ -1036,6 +1050,11 @@ pub fn decode_manifest(text : String) -> Result[SealManifest, ManifestError] {
     Err(e) => return Err(InvalidSequence(e.message()))
   }
 
+  if sequence_fnv1a64 != validated_seq.digest() {
+    return Err(
+      InvalidSequence("sequence.fnv1a64_digest does not match commits"),
+    )
+  }
   // Rules section
   let rules_entries = match req_field(entries, "rules") {
     Ok(v) =>

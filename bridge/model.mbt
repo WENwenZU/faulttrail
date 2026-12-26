@@ -80,6 +80,24 @@ pub fn json_quoted(text : String) -> String {
 /// Render an outcome as a single-line JSON object.
 /// Shared directly between `cmd/faulttrail` (`next --json`) and `cmd/web`.
 pub fn outcome_json(outcome : @engine.Outcome) -> String {
+  render_outcome(outcome, false)
+}
+
+///|
+/// Include append constraints for a next query without changing its outcome.
+pub fn next_result_json(
+  file : @sessionfile.SessionFile,
+  outcome : @engine.Outcome,
+) -> String {
+  render_outcome(
+    outcome,
+    file.session.observations().length() >=
+    file.session.limits().max_observations,
+  )
+}
+
+///|
+fn render_outcome(outcome : @engine.Outcome, exhausted : Bool) -> String {
   match outcome {
     @engine.NeedObservation(advice) => {
       let out = StringBuilder::StringBuilder()
@@ -90,7 +108,16 @@ pub fn outcome_json(outcome : @engine.Outcome) -> String {
       out.write_string(
         ",\"next\":{\"index\":\{advice.index},\"commit\":\{json_quoted(advice.commit_id)}}",
       )
-      out.write_string(",\"why\":\{json_quoted(advice.why)}}")
+      if exhausted {
+        out.write_string(
+          ",\"observation_budget_exhausted\":true,\"can_record\":false",
+        )
+        out.write_string(
+          ",\"why\":\"Observation budget exhausted. Cannot record another observation. Retractions do not restore capacity.\"}",
+        )
+      } else {
+        out.write_string(",\"why\":\{json_quoted(advice.why)}}")
+      }
       out.to_string()
     }
     @engine.Located(found) => {

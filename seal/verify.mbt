@@ -99,6 +99,9 @@ pub fn replay_manifest_baseline(
     Ok(s) => s
     Err(e) => return Err("baseline sequence invalid: \{e.message()}")
   }
+  if manifest.sequence_fnv1a64 != seq.digest() {
+    return Err("sequence.fnv1a64_digest does not match commits")
+  }
   let events : Array[@session.Event] = []
   for ev in manifest.events {
     match ev {

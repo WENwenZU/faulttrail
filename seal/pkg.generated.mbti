@@ -47,6 +47,8 @@ pub fn encode_manifest(SealManifest) -> String
 
 pub fn encode_manifest_bytes(SealManifest) -> Bytes
 
+pub fn encode_manifest_checked(SealManifest) -> Result[String, ManifestError]
+
 pub fn is_valid_sha256_hex(String) -> Bool
 
 pub fn json_escape(String) -> String

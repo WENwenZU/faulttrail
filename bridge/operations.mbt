@@ -149,7 +149,7 @@ pub fn inspect_session_json(session_bytes : Bytes) -> String {
   out.write_string(",\"max_observations\":\{limits.max_observations}")
   out.write_string(",\"max_steps\":\{limits.max_steps}")
   out.write_string(",\"candidate_span\":\{span_json}")
-  out.write_string(",\"outcome\":\{outcome_json(outcome)}}")
+  out.write_string(",\"outcome\":\{next_result_json(file, outcome)}}")
   ok_envelope("inspect", EXIT_OK, out.to_string())
 }
 
@@ -161,7 +161,11 @@ pub fn next_json(session_bytes : Bytes) -> String {
     Err(e) => return e
   }
   let outcome = file.session.outcome()
-  ok_envelope("next", outcome_exit_code(outcome), outcome_json(outcome))
+  ok_envelope(
+    "next",
+    outcome_exit_code(outcome),
+    next_result_json(file, outcome),
+  )
 }
 
 ///|
@@ -205,7 +209,17 @@ pub fn seal_json(session_bytes : Bytes) -> String {
   match
     @seal.create_seal_from_session_file(file, raw_session_sha256=Some(raw_sha)) {
     Ok(manifest) =>
-      ok_envelope("seal", EXIT_OK, @seal.encode_manifest(manifest))
+      match @seal.encode_manifest_checked(manifest) {
+        Ok(text) => ok_envelope("seal", EXIT_OK, text)
+        Err(e) =>
+          err_envelope(
+            "seal",
+            EXIT_INPUT,
+            "MANIFEST_TOO_LARGE",
+            "seal",
+            e.message(),
+          )
+      }
     Err(error) =>
       err_envelope("seal", EXIT_INPUT, "SEAL_ERROR", "seal", error.message())
   }
@@ -289,7 +303,7 @@ pub fn export_next_raw(session_bytes : Bytes) -> RawExportResult {
       }
   }
   let outcome = file.session.outcome()
-  let text = outcome_json(outcome) + "\n"
+  let text = next_result_json(file, outcome) + "\n"
   {
     ok: true,
     exit_code: outcome_exit_code(outcome),
@@ -387,11 +401,27 @@ pub fn export_seal_manifest_raw(session_bytes : Bytes) -> RawExportResult {
   match
     @seal.create_seal_from_session_file(file, raw_session_sha256=Some(raw_sha)) {
     Ok(manifest) =>
-      {
-        ok: true,
-        exit_code: EXIT_OK,
-        payload: @seal.encode_manifest_bytes(manifest),
-        error_envelope: "",
+      match @seal.encode_manifest_checked(manifest) {
+        Ok(text) =>
+          {
+            ok: true,
+            exit_code: EXIT_OK,
+            payload: @utf8.encode(text),
+            error_envelope: "",
+          }
+        Err(e) =>
+          {
+            ok: false,
+            exit_code: EXIT_INPUT,
+            payload: b"",
+            error_envelope: err_envelope(
+              "export_seal_manifest",
+              EXIT_INPUT,
+              "MANIFEST_TOO_LARGE",
+              "seal",
+              e.message(),
+            ),
+          }
       }
     Err(error) =>
       {
