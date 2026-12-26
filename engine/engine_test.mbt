@@ -173,6 +173,32 @@ test "retry policy is explicit: allowed retries stay available up to the limit" 
 }
 
 ///|
+test "selective retraction restores retries only after the last blocker" {
+  let e = engine(3, attempt_limit=5)
+  let _ = e.observe(0, @engine.Passed).unwrap()
+  let _ = e.observe(2, @engine.Failed).unwrap()
+  let a = e.observe(1, @engine.Skipped, may_retry=false).unwrap()
+  let b = e.observe(1, @engine.TimedOut, may_retry=true).unwrap()
+  let c = e.observe(1, @engine.TimedOut, may_retry=false).unwrap()
+  for id in [-1, 5, 2147483647] {
+    assert_false(e.is_active(id))
+    assert_true(e.retract(id) is Err(@engine.NoSuchObservation(_)))
+  }
+  e.retract(c.id).unwrap()
+  assert_true(e.retract(c.id) is Err(@engine.AlreadyRetracted(_)))
+  assert_true(e.outcome() is Ambiguous(_))
+  e.retract(a.id).unwrap()
+  assert_true(e.is_active(b.id))
+  assert_true(e.outcome() is NeedObservation(_))
+  let fresh = e.observe(1, @engine.Failed).unwrap()
+  assert_eq(fresh.id, 5)
+  assert_eq(fresh.attempt, 2)
+  assert_true(e.outcome() is Located(_))
+  e.retract(fresh.id).unwrap()
+  assert_true(e.outcome() is NeedObservation(_))
+}
+
+///|
 test "retraction keeps the record and widens the candidate set again" {
   let subject = engine(8)
   let _ = subject.observe(0, @engine.Passed)

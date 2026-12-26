@@ -47,7 +47,7 @@ moon run --target js cmd/faulttrail -- help
 工具链基线：`moonc v1.0.0-rc2+ca74ebe6d`（`moon 0.1.20261207`；历史首版基线为
 `moon 0.1.20261028` / `moonc 0.10.18+6c83a7f62`）。历史基线上 `moon run` 单文件
 `.mbtx` 曾因核心包 `gzip` 别名冲突无法求解，故验证入口统一为包与测试，不要为了
-绕过它去改全局工具链或其他项目的配置文件。本机无 MSVC，native 后端未验证。
+绕过它去改全局工具链或其他项目的配置文件。本仓的验收目标为 JS 与 Wasm。
 
 ## 不得破坏的契约
 

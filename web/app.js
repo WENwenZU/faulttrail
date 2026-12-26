@@ -13,6 +13,7 @@ import {
 import {
   clearNode,
   buildEventModel,
+  recordBlockMessage,
   renderOverviewCards,
   renderTimeline,
   renderCommitInspector,
@@ -331,21 +332,21 @@ function clearManifest() {
   state.manifestName = null;
 }
 
-function clearDemoContextOnLocalInput() {
-  if (state.manifestSource === "DEMO") {
+function clearDemoContextOnLocalInput({ replaceSession }) {
+  if (replaceSession && state.manifestSource === "DEMO") {
     clearManifest();
     el.manifestFileStatus.textContent = "No seal manifest loaded";
   }
-  const hadDemoAnchor = state.anchorSource === "DEMO";
-  state.activeFixtureId = null;
-  el.fixtureSelect.value = "";
-  if (hadDemoAnchor) {
+  // The source badge describes the session, even with a user-supplied manifest.
+  if (replaceSession || !state.activeFixtureId) {
+    state.activeFixtureId = null;
+    el.fixtureSelect.value = "";
+    el.fixtureDesc.textContent = "";
+  }
+  if (state.anchorSource === "DEMO") {
     el.inputExpectedSha.value = "";
     state.anchorSource = "NONE";
-    el.fixtureDesc.textContent =
-      "已切换至本地文件：自动清除先前内置样例的演示摘要（当前 expected_anchor 为 NOT_PROVIDED）。";
-  } else {
-    el.fixtureDesc.textContent = "";
+    el.fixtureDesc.textContent = "已清除样例的演示摘要。请按需提供外部核验摘要。";
   }
 }
 
@@ -465,7 +466,7 @@ function computeSessionViews() {
   // Strictly isolated from external `state.manifestBytes` and `state.anchorSource`.
   const curSeal = bridge.seal(state.sessionBytes);
   state.sessionSealManifest = curSeal.ok ? curSeal.result : null;
-  state.eventModel = buildEventModel(state.sessionSealManifest);
+  state.eventModel = buildEventModel(state.sessionSealManifest, curSeal.error?.code);
 
   // Choose an informative default selected commit
   if (state.analyzeRes && state.analyzeRes.ok) {
@@ -513,11 +514,16 @@ async function initAll({ autoLoadDefault = false } = {}) {
   setEngineBadge("warn", "INITIALIZING");
   el.engineSummary.textContent = "正在加载 ./faulttrail.wasm...";
   const myEngineEpoch = state.engineEpoch;
+  const initialSession = state.sessionSeq;
+  const initialManifest = state.manifestSeq;
+  const initialAnchor = state.anchorEditSeq;
 
   try {
     const bmResp = await fetch("./build-manifest.json", { cache: "no-store" });
     if (bmResp.ok && myEngineEpoch === state.engineEpoch) {
-      state.buildManifest = await bmResp.json();
+      const manifest = await bmResp.json();
+      if (myEngineEpoch !== state.engineEpoch) return;
+      state.buildManifest = manifest;
     }
   } catch (_) {
     if (myEngineEpoch === state.engineEpoch) {
@@ -544,6 +550,7 @@ async function initAll({ autoLoadDefault = false } = {}) {
     const fxResp = await fetch("./fixtures/index.json", { cache: "no-store" });
     if (fxResp.ok && myEngineEpoch === state.engineEpoch) {
       const fxData = await fxResp.json();
+      if (myEngineEpoch !== state.engineEpoch) return;
       state.fixtures = Array.isArray(fxData.fixtures) ? fxData.fixtures : [];
       clearNode(el.fixtureSelect);
       const placeholder = document.createElement("option");
@@ -556,7 +563,8 @@ async function initAll({ autoLoadDefault = false } = {}) {
         opt.textContent = fx.title;
         el.fixtureSelect.appendChild(opt);
       }
-      if (autoLoadDefault && myEngineEpoch === state.engineEpoch && !state.sessionBytes) {
+      if (autoLoadDefault && initialSession === state.sessionSeq &&
+          initialManifest === state.manifestSeq && initialAnchor === state.anchorEditSeq) {
         const defFx = state.fixtures.find((f) => f.id === "case_b_conflict") || state.fixtures[0];
         if (defFx) {
           el.fixtureSelect.value = defFx.id;
@@ -583,6 +591,8 @@ async function loadSelectedFixture() {
   const startAnchorEditSeq = state.anchorEditSeq;
 
   state.fixturePending = true;
+  el.fileSession.value = "";
+  el.fileManifest.value = "";
   state.fixtureHasSeal = Boolean(fx.seal_path);
   state.localSessionPending = false;
   state.localManifestPending = false;
@@ -689,7 +699,7 @@ async function handleSessionFileChange(evt) {
   const myResetEpoch = state.resetEpoch;
   const myEngineEpoch = state.engineEpoch;
 
-  clearDemoContextOnLocalInput();
+  clearDemoContextOnLocalInput({ replaceSession: true });
   clearError();
   state.localSessionPending = true;
   state.sessionValidated = false;
@@ -745,7 +755,7 @@ async function handleManifestFileChange(evt) {
   const myResetEpoch = state.resetEpoch;
   const myEngineEpoch = state.engineEpoch;
 
-  clearDemoContextOnLocalInput();
+  clearDemoContextOnLocalInput({ replaceSession: false });
   clearError();
   state.localManifestPending = true;
   clearManifest();
@@ -862,7 +872,7 @@ function runNext() {
   const r = env.result || {};
   renderEnvelope(env, [
     ["Operation", "next"],
-    ...(r.can_record === false ? [["记录限制", "观察预算已耗尽，无法追加记录。撤回不恢复额度。"]] : []),
+    ...(r.can_record === false ? [["记录限制", recordBlockMessage(r)]] : []),
     ["Exit Code", String(env.exit_code)],
     ["Outcome", r.outcome],
     ["Commit", r.commit || (r.next ? r.next.commit : "n/a")],
@@ -933,14 +943,12 @@ function runRetest() {
 function runSeal() {
   if (!ensureSessionReady("seal")) return null;
   const env = bridge.seal(state.sessionBytes);
-  const rawSeal = bridge.exportSealManifestRaw(state.sessionBytes);
+  const rawSeal = env.ok ? bridge.exportSealManifestRaw(state.sessionBytes) : null;
   state.lastOperation = "seal";
-  state.sessionValidated = Boolean(env.ok);
-  state.lastSealRawBytes = rawSeal.ok ? rawSeal.bytes : null;
-  if (env.ok) {
-    state.sessionSealManifest = env.result;
-    state.eventModel = buildEventModel(env.result);
-  }
+  // inspect validates the input. The encoded manifest has a separate size limit.
+  state.lastSealRawBytes = rawSeal?.ok ? rawSeal.bytes : null;
+  state.sessionSealManifest = env.ok ? env.result : null;
+  state.eventModel = buildEventModel(state.sessionSealManifest, env.error?.code);
   updateControls();
   renderWorkbench();
   const r = env.result || {};

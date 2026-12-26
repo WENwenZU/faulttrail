@@ -13,11 +13,12 @@ export function findBrowserExecutable() {
 
   const candidates =
     process.platform === "win32"
-      ? [
-          "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-          "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-          "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-        ]
+      ? [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA]
+          .filter(Boolean)
+          .flatMap((root) => [
+            path.join(root, "Google", "Chrome", "Application", "chrome.exe"),
+            path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
+          ])
       : process.platform === "darwin"
       ? [
           "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -101,7 +102,8 @@ export async function launchBrowser() {
   ws.addEventListener("message", (evt) => {
     const msg = JSON.parse(String(evt.data));
     if (msg.id !== undefined && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
+      const { resolve, reject, timer } = pending.get(msg.id);
+      clearTimeout(timer);
       pending.delete(msg.id);
       if (msg.error) {
         reject(new Error(`CDP ${msg.error.code}: ${msg.error.message}`));
@@ -116,10 +118,23 @@ export async function launchBrowser() {
     }
   });
 
+  ws.addEventListener("close", () => {
+    for (const { reject, timer } of pending.values()) {
+      clearTimeout(timer);
+      reject(new Error("Browser disconnected during CDP request"));
+    }
+    pending.clear();
+  });
+
   function send(method, params = {}) {
     const id = nextId++;
     return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
+      if (ws.readyState !== WebSocket.OPEN) return reject(new Error("CDP connection closed"));
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error("CDP request timed out: " + method));
+      }, 60000);
+      pending.set(id, { resolve, reject, timer });
       ws.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -140,12 +155,20 @@ export async function launchBrowser() {
   });
 
   async function navigateAndWait(url) {
-    const loadPromise = new Promise((resolve) => {
-      const handler = () => resolve();
+    let timer;
+    let handler;
+    const loadPromise = new Promise((resolve, reject) => {
+      handler = resolve;
+      timer = setTimeout(() => reject(new Error("Page load timed out")), 30000);
       on("Page.loadEventFired", handler);
     });
-    await send("Page.navigate", { url });
-    await loadPromise;
+    try {
+      await Promise.all([send("Page.navigate", { url }), loadPromise]);
+    } finally {
+      clearTimeout(timer);
+      const listeners = eventListeners.get("Page.loadEventFired");
+      eventListeners.set("Page.loadEventFired", listeners.filter(fn => fn !== handler));
+    }
   }
 
   async function evaluate(expression) {

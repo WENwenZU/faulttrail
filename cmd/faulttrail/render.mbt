@@ -46,12 +46,27 @@ fn span_text(span : @engine.Span) -> String {
 
 ///|
 /// Print the actionable part of an outcome.
-fn print_outcome(outcome : @engine.Outcome, session : @session.Session) -> Unit {
+fn print_outcome(
+  outcome : @engine.Outcome,
+  file : @sessionfile.SessionFile,
+) -> Unit {
+  let session = file.session
   match outcome {
     @engine.NeedObservation(advice) => {
+      let reasons : Array[String] = []
       if session.observations().length() >= session.limits().max_observations {
+        reasons.push("observation budget exhausted")
+      }
+      if session.events().length() >= @sessionfile.MAX_EVENTS {
+        reasons.push("session event limit reached")
+      }
+      if file.revision >= @sessionfile.MAX_REVISION {
+        reasons.push("session revision limit reached")
+      }
+      if !reasons.is_empty() {
+        let reason = reasons.join(", ")
         println(
-          "observation budget exhausted: cannot record another observation. Retractions do not restore capacity.",
+          "\{reason}: cannot record another observation. Retractions do not restore capacity.",
         )
         println(
           "candidate only: \{advice.commit_id} (position \{advice.index})",
@@ -153,5 +168,5 @@ fn print_state(path : String, file : @sessionfile.SessionFile) -> Unit {
   }
   let outcome = session.outcome()
   println("outcome: \{outcome_name(outcome)}")
-  print_outcome(outcome, session)
+  print_outcome(outcome, file)
 }

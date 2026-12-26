@@ -7,10 +7,10 @@
 - **GitHub 仓库**：<https://github.com/WENwenZU/faulttrail>
 - **托管 CI（GitHub Actions）**：<https://github.com/WENwenZU/faulttrail/actions>
 - **在线演示工作台（GitHub Pages）**：<https://wenwenzu.github.io/faulttrail/>
-- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.1`）
+- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.2`）
 - **许可证**：Apache-2.0
 
-0.2.1 改进了事件重排提示、预算与冲突说明、Markdown 报告、清单读写检查和演示数据隔离。封存格式仍为 v1。详见 [更新记录](CHANGELOG.md)。
+0.2.2 补充了会话写入上限提示，修正了工作台的来源标记和清单超限提示，减少了查询与撤回记录时的重复扫描。封存格式仍为 v1。详见 [更新记录](CHANGELOG.md)。
 
 ---
 
@@ -143,7 +143,7 @@ test "$rc" -eq 7
 | `3` | `next`：端点证据不足（`Insufficient`） |
 | `4` | `next`：候选区间歧义且无合法可测点（`Ambiguous`） |
 | `5` | `next` / `analyze`：存在有效证据冲突（`Conflict`） |
-| `6` | `next` / `record`：观察预算或步数预算耗尽（`Budget`） |
+| `6` | 引擎返回 `Budget`，或 `record` 已耗尽观察预算。候选位置仍可计算时，`next` 的退出码和写入限制见下文 |
 | `7` | `verify`：内容变化、摘要不匹配或重放结论不一致（`CHANGED_OR_MISMATCH`） |
 | `8` | `verify` / `analyze` / `retest`：不支持的版本/算法或分析/核验未完成（`UNSUPPORTED_OR_INCOMPLETE`） |
 
@@ -167,7 +167,7 @@ let decoded = @seal.decode_manifest_bytes(encoded).unwrap()
 let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.digests.seal_sha256))
 ```
 
-> 运行 `moon add WENwenZU/faulttrail@0.2.1`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.1"`。
+> 运行 `moon add WENwenZU/faulttrail@0.2.2`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.2"`。
 
 ---
 
@@ -187,9 +187,11 @@ let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.dige
 
 ## 读取结果与切换会话
 
-- 当引擎仍能给出候选位置但观察额度已用完时，`next --json` 保留 `need-observation` 和退出码 0，同时返回 `observation_budget_exhausted=true`、`can_record=false`。撤回不返还额度。存在冲突时请先人工复核，即使某个位置仍符合尝试次数限制。
+- 当引擎仍能给出候选位置时，`next --json` 保留 `need-observation` 和退出码 0。如果无法继续追加，它会返回 `can_record=false`，并将下列命中的限制标为 `true`。观察额度用尽对应 `observation_budget_exhausted`，事件达到 10,000 条对应 `event_limit_reached`，修订号达到 1,000,000,000 对应 `revision_limit_reached`。撤回会新增事件，也不会返还观察额度。
+- 未标出上述限制时，写入仍需通过 4 MiB 会话大小和文件状态检查。存在冲突时请先人工复核，即使某个位置仍符合尝试次数限制。
 - Markdown 分析报告与 JSON 一样列出观察预算、步数预算的耗尽状态和 `suggestions_truncated`。默认最多显示 32 条建议，第 33 条触发截断提示。
-- CLI 和工作台按最终 UTF-8 清单字节数（含末尾换行）检查 8 MiB 上限，超限时停止写入或下载。读取 v1 清单时还会核对 `sequence.fnv1a64_digest` 与提交序列是否一致。
+- CLI 和工作台按最终 UTF-8 清单字节数（含末尾换行）检查 8 MiB 上限。超限时不导出清单，工作台的观察记录预览会提示原因，仍可下载原始有效会话。读取 v1 清单时还会核对 `sequence.fnv1a64_digest` 与提交序列是否一致。
+- 单独更换核验清单会清除演示摘要，保留当前会话来源和手动输入的摘要。页面显示“合成演示样例”时，参与核验的会话仍来自内置样例。
 - 核验时，重排伴随增删可能改变同一编号指向的观察。重复事件可能有多种配对方式，请对照事件顺序和撤回对象。导入本地会话会清除演示清单和演示摘要，保留手动选择的清单与手动填写的摘要。
 
 ## 测试与工程复现方法

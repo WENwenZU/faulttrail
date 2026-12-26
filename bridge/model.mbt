@@ -80,7 +80,7 @@ pub fn json_quoted(text : String) -> String {
 /// Render an outcome as a single-line JSON object.
 /// Shared directly between `cmd/faulttrail` (`next --json`) and `cmd/web`.
 pub fn outcome_json(outcome : @engine.Outcome) -> String {
-  render_outcome(outcome, false)
+  render_outcome(outcome, None)
 }
 
 ///|
@@ -89,15 +89,14 @@ pub fn next_result_json(
   file : @sessionfile.SessionFile,
   outcome : @engine.Outcome,
 ) -> String {
-  render_outcome(
-    outcome,
-    file.session.observations().length() >=
-    file.session.limits().max_observations,
-  )
+  render_outcome(outcome, Some(file))
 }
 
 ///|
-fn render_outcome(outcome : @engine.Outcome, exhausted : Bool) -> String {
+fn render_outcome(
+  outcome : @engine.Outcome,
+  file : @sessionfile.SessionFile?,
+) -> String {
   match outcome {
     @engine.NeedObservation(advice) => {
       let out = StringBuilder::StringBuilder()
@@ -108,13 +107,30 @@ fn render_outcome(outcome : @engine.Outcome, exhausted : Bool) -> String {
       out.write_string(
         ",\"next\":{\"index\":\{advice.index},\"commit\":\{json_quoted(advice.commit_id)}}",
       )
-      if exhausted {
-        out.write_string(
-          ",\"observation_budget_exhausted\":true,\"can_record\":false",
+      // Only next queries have a file. Keep canonical outcome bytes independent
+      // of storage limits and revision numbers.
+      let reasons : Array[String] = []
+      if file is Some(f) {
+        if f.session.observations().length() >=
+          f.session.limits().max_observations {
+          out.write_string(",\"observation_budget_exhausted\":true")
+          reasons.push("Observation budget exhausted.")
+        }
+        if f.session.events().length() >= @sessionfile.MAX_EVENTS {
+          out.write_string(",\"event_limit_reached\":true")
+          reasons.push("Session event limit reached.")
+        }
+        if f.revision >= @sessionfile.MAX_REVISION {
+          out.write_string(",\"revision_limit_reached\":true")
+          reasons.push("Session revision limit reached.")
+        }
+      }
+      if !reasons.is_empty() {
+        reasons.push(
+          "Cannot record another observation. Retractions do not restore capacity.",
         )
-        out.write_string(
-          ",\"why\":\"Observation budget exhausted. Cannot record another observation. Retractions do not restore capacity.\"}",
-        )
+        let why = json_quoted(reasons.join(" "))
+        out.write_string(",\"can_record\":false,\"why\":\{why}}")
       } else {
         out.write_string(",\"why\":\{json_quoted(advice.why)}}")
       }

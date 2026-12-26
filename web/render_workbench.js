@@ -60,6 +60,14 @@ const GUIDANCE_ZH = {
   manual_review_or_increase_step_budget: "步数预算已耗尽，需人工复核或提高 max_steps",
 };
 
+export function recordBlockMessage(next) {
+  const reasons = [];
+  if (next.observation_budget_exhausted) reasons.push("观察预算已耗尽");
+  if (next.event_limit_reached) reasons.push("会话事件数已达上限");
+  if (next.revision_limit_reached) reasons.push("会话修订号已达上限");
+  return [...reasons, "无法追加记录（撤回不恢复额度）"].join("，");
+}
+
 export function formatOutcomeShort(outcomeObj) {
   if (!outcomeObj) return "暂无";
   const kind = outcomeObj.outcome;
@@ -69,7 +77,7 @@ export function formatOutcomeShort(outcomeObj) {
     return `已定位 ${c} (#${idx})`;
   }
   if (kind === "need-observation") {
-    if (outcomeObj.can_record === false) return "观察预算已耗尽，无法追加记录（撤回不恢复额度）";
+    if (outcomeObj.can_record === false) return recordBlockMessage(outcomeObj);
     const n = outcomeObj.next;
     return n ? `待观察 ${n.commit} (#${n.index})` : "待继续观察";
   }
@@ -80,7 +88,7 @@ export function formatOutcomeShort(outcomeObj) {
   return String(kind || "未知");
 }
 
-export function buildEventModel(sealManifest) {
+export function buildEventModel(sealManifest, errorCode = null) {
   const items =
     sealManifest && sealManifest.events && Array.isArray(sealManifest.events.items)
       ? sealManifest.events.items
@@ -98,7 +106,7 @@ export function buildEventModel(sealManifest) {
       retractedBy.set(ev.target_id, ev.seq);
     }
   }
-  return { items, byObsId, byCommitIndex, retractedBy };
+  return { items, byObsId, byCommitIndex, retractedBy, errorCode };
 }
 
 export function renderOverviewCards(container, ctx) {
@@ -368,7 +376,9 @@ export function renderCommitInspector(container, ctx) {
   }
 
   const obsSection = el("div", "obs-list");
-  if (commitEvents.length === 0 && extraObs.length === 0) {
+  if (evModel.errorCode) {
+    obsSection.appendChild(el("div", "warn-banner", `无法生成封存清单（${evModel.errorCode}）。请下载原始会话查看观察记录。`));
+  } else if (commitEvents.length === 0 && extraObs.length === 0) {
     obsSection.appendChild(el("div", "empty-state", "该提交尚无观察记录。"));
   } else {
     const renderObsRow = (ev, isPartner) => {
@@ -620,6 +630,9 @@ export function renderRetestPanel(container, ctx, callbacks) {
   }
 
   const budgetFlags = [];
+  const next = ctx.nextRes?.result;
+  const blocked = next?.can_record === false;
+  if (next?.event_limit_reached || next?.revision_limit_reached) budgetFlags.push(recordBlockMessage(next));
   if (ret.has_conflict) budgetFlags.push("存在证据冲突，请先人工处理。局部测试资格不代表可以立即执行。");
   if (ret.observation_budget_exhausted) budgetFlags.push("观察预算已耗尽（OBSERVATION_BUDGET_EXHAUSTED）");
   if (ret.step_budget_exhausted) budgetFlags.push("步数预算已耗尽（ENGINE_STEP_BUDGET_EXHAUSTED）");
@@ -653,8 +666,8 @@ export function renderRetestPanel(container, ctx, callbacks) {
     hdr.appendChild(
       el(
         "span",
-        `pill ${s.engine_auto_testable && !ret.has_conflict ? "st-good" : "st-mixed"}`,
-        ret.has_conflict ? "先人工处理冲突" : s.engine_auto_testable ? "符合继续测试条件" : "仅人工复核 / 受限"
+        `pill ${s.engine_auto_testable && !ret.has_conflict && !blocked ? "st-good" : "st-mixed"}`,
+        ret.has_conflict ? "先人工处理冲突" : blocked ? "无法追加记录" : s.engine_auto_testable ? "符合继续测试条件" : "仅人工复核 / 受限"
       )
     );
     card.appendChild(hdr);

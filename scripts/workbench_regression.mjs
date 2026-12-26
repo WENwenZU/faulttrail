@@ -609,6 +609,17 @@ async function main() {
       await click("btn-next");
       assert(await browser.evaluate(`document.querySelector("#overview-grid").textContent.includes("无法追加记录")`) === (limit === 3), "W2: UI after retraction");
     }
+    const atRevisionLimit = budget.replace("limits 2 ", "limits 3 ").replace("revision 3", "revision 1000000000");
+    const revisionFile = path.join(tmpDir, "revision.session");
+    fs.writeFileSync(revisionFile, atRevisionLimit);
+    const atCap = runCli(cliJs, ["next", "--session", revisionFile, "--json"]);
+    const capResult = JSON.parse(atCap.stdout);
+    assert(atCap.exitCode === 0 && capResult.revision_limit_reached &&
+      capResult.can_record === false && !capResult.observation_budget_exhausted, "revision cap is distinct from observation budget");
+    await pickLocal("file-session", "revision.session", Buffer.from(atRevisionLimit));
+    await click("btn-next");
+    assert(await browser.evaluate(`document.querySelector("#overview-grid").textContent.includes("修订号已达上限") &&
+      !document.querySelector("#pane-retest").textContent.includes("符合继续测试条件")`), "revision cap blocks continued testing");
     const longSeq = path.join(tmpDir, "long.seq");
     const longFile = path.join(tmpDir, "long.session");
     fs.writeFileSync(longSeq, "x".repeat(66000) + "\ny\n");
@@ -618,6 +629,9 @@ async function main() {
     await pickLocal("file-session", "long.session", Buffer.from(large));
     await click("btn-seal");
     assert(await browser.evaluate(`document.querySelector("#dl-seal").disabled && document.body.textContent.includes("MANIFEST_TOO_LARGE")`), "W3: oversized download blocked");
+    assert(await browser.evaluate(`!document.querySelector("#dl-session").disabled &&
+      document.querySelector("#commit-inspector").textContent.includes("MANIFEST_TOO_LARGE") &&
+      !document.querySelector("#commit-inspector").textContent.includes("尚无观察记录")`), "valid session retained when the event preview is unavailable");
     await loadFx("case_a_located");
     await pickLocal("file-session", "local.session", Buffer.from(budget.replace("limits 2 ", "limits 3 ")));
     await click("btn-run-all");
@@ -631,6 +645,11 @@ async function main() {
     const demo = await uiState();
     assert(demo.manifestSource === "DEMO" && demo.anchorSource === "DEMO" && demo.verifyFresh, "W7: demo restored");
     await pickLocal("file-manifest", "case_a_located.seal.json", fixtureBytes("case_a_located.seal.json"));
+    const mixed = await uiState();
+    assert(mixed.activeFixtureId === "case_a_located" && mixed.manifestSource === "USER" &&
+      mixed.anchorSource === "NONE" && !mixed.verifyFresh, "manifest-only switch retains demo session identity");
+    assert(await browser.evaluate(`document.getElementById("demo-banner").classList.contains("visible") &&
+      document.getElementById("overview-grid").textContent.includes("合成演示样例")`), "demo label stays visible");
     await pickLocal("file-session", "a.session", fixtureBytes("case_a_located.session"));
     await click("btn-run-all");
     const user = await uiState();
@@ -822,6 +841,24 @@ async function main() {
       await negBrowser.evaluate(`document.getElementById("btn-reinit").click()`);
       await negBrowser.waitForCondition(`document.getElementById("engine-badge").textContent === "WASM READY"`);
       mark("22_engine_unavailable_and_recovery");
+
+      // Simulate editing the anchor between engine startup and fixture discovery.
+      await negBrowser.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+        const originalFetch = window.fetch;
+        window.fetch = function(url, options) {
+          if (String(url).endsWith("fixtures/index.json")) {
+            const anchor = document.getElementById("input-expected-sha");
+            anchor.value = "a".repeat(64);
+            anchor.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          return originalFetch.call(window, url, options);
+        };` });
+      await negBrowser.navigateAndWait(negServer.url);
+      await negBrowser.waitForCondition('document.getElementById("fixture-select").options.length > 1');
+      const early = await negBrowser.evaluate("window.__FAULTTRAIL_UI_STATE__()");
+      assert(early.anchorSource === "USER" && !early.fixturePending && !early.activeFixtureId &&
+        !early.sessionName, "startup demo must not override user input");
+      mark("24_manual_input_before_fixture_index");
     } finally {
       await negBrowser.close();
       await negServer.close();

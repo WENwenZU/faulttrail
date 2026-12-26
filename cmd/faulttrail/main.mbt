@@ -649,7 +649,7 @@ fn cmd_next(args : Array[String]) -> Int32 {
   if as_json {
     println(@bridge.next_result_json(file, outcome))
   } else {
-    print_outcome(outcome, file.session)
+    print_outcome(outcome, file)
   }
   outcome_exit(outcome)
 }

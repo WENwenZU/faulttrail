@@ -57,7 +57,7 @@ pub struct Engine {
   priv good_at : Array[Int32]
   priv bad_at : Array[Int32]
   priv nonconclusive_at : Array[Int32]
-  priv retry_forbidden_at : Array[Bool]
+  priv retry_forbidden_at : Array[Int32]
   priv mut next_id : Int32
 }
 
@@ -92,7 +92,7 @@ pub fn Engine::new(
     good_at: Array::make(n, 0),
     bad_at: Array::make(n, 0),
     nonconclusive_at: Array::make(n, 0),
-    retry_forbidden_at: Array::make(n, false),
+    retry_forbidden_at: Array::make(n, 0),
     next_id: 0,
   })
 }
@@ -129,14 +129,12 @@ pub fn Engine::is_active(self : Engine, obs_id : Int32) -> Bool {
 
 ///|
 fn Engine::find(self : Engine, obs_id : Int32) -> Int32? {
-  let mut i = 0
-  while i < self.observations.length() {
-    if self.observations[i].id == obs_id {
-      return Some(i)
-    }
-    i = i + 1
+  // accept requires contiguous IDs starting at zero. Retractions never remove slots.
+  if obs_id >= 0 && obs_id < self.observations.length() {
+    Some(obs_id)
+  } else {
+    None
   }
-  None
 }
 
 ///|
@@ -224,18 +222,29 @@ fn Engine::accept(
   }
   self.observations.push(observation)
   self.active.push(true)
+  self.adjust_counts(observation, 1)
+  self.next_id = observation.id + 1
+  Ok(())
+}
+
+///|
+/// Count retry blockers separately: undoing one skip must not clear another.
+fn Engine::adjust_counts(
+  self : Engine,
+  observation : Observation,
+  delta : Int32,
+) -> Unit {
+  let index = observation.index
   match observation.verdict() {
-    Good => self.good_at[index] = self.good_at[index] + 1
-    Bad => self.bad_at[index] = self.bad_at[index] + 1
+    Good => self.good_at[index] += delta
+    Bad => self.bad_at[index] += delta
     Skip | Unknown => {
-      self.nonconclusive_at[index] = self.nonconclusive_at[index] + 1
+      self.nonconclusive_at[index] += delta
       if !observation.may_retry {
-        self.retry_forbidden_at[index] = true
+        self.retry_forbidden_at[index] += delta
       }
     }
   }
-  self.next_id = observation.id + 1
-  Ok(())
 }
 
 ///|
@@ -263,40 +272,9 @@ pub fn Engine::retract(
         Err(AlreadyRetracted(obs_id))
       } else {
         self.active[slot] = false
-        self.recount()
+        self.adjust_counts(self.observations[slot], -1)
         Ok(())
       }
-  }
-}
-
-///|
-fn Engine::recount(self : Engine) -> Unit {
-  let n = self.sequence.length()
-  let mut i = 0
-  while i < n {
-    self.good_at[i] = 0
-    self.bad_at[i] = 0
-    self.nonconclusive_at[i] = 0
-    self.retry_forbidden_at[i] = false
-    i = i + 1
-  }
-  let mut j = 0
-  while j < self.observations.length() {
-    if self.active[j] {
-      let observation = self.observations[j]
-      let index = observation.index
-      match observation.verdict() {
-        Good => self.good_at[index] = self.good_at[index] + 1
-        Bad => self.bad_at[index] = self.bad_at[index] + 1
-        Skip | Unknown => {
-          self.nonconclusive_at[index] = self.nonconclusive_at[index] + 1
-          if !observation.may_retry {
-            self.retry_forbidden_at[index] = true
-          }
-        }
-      }
-    }
-    j = j + 1
   }
 }
 
@@ -523,7 +501,7 @@ fn Engine::testable(self : Engine, index : Int32) -> Bool {
   if attempts >= self.attempt_limit {
     return false
   }
-  !self.retry_forbidden_at[index]
+  self.retry_forbidden_at[index] == 0
 }
 
 ///|
