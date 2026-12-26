@@ -7,8 +7,10 @@
 - **GitHub 仓库**：<https://github.com/WENwenZU/faulttrail>
 - **托管 CI（GitHub Actions）**：<https://github.com/WENwenZU/faulttrail/actions>
 - **在线演示工作台（GitHub Pages）**：<https://wenwenzu.github.io/faulttrail/>
-- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.0`；历史公开版本 `0.1.0`）
+- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.1`）
 - **许可证**：Apache-2.0
+
+0.2.1 改进了事件重排提示、预算与冲突说明、Markdown 报告、清单读写检查和演示数据隔离。封存格式仍为 v1。详见 [更新记录](CHANGELOG.md)。
 
 ---
 
@@ -165,7 +167,7 @@ let decoded = @seal.decode_manifest_bytes(encoded).unwrap()
 let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.digests.seal_sha256))
 ```
 
-> 历史版本 `0.1.0` 已在 Mooncakes 公开；在注册表提供 `0.2.0` 版本后，可通过 `moon add WENwenZU/faulttrail@0.2.0` 或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.0"` 引入对应版本。
+> 运行 `moon add WENwenZU/faulttrail@0.2.1`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.1"`。
 
 ---
 
