@@ -138,6 +138,12 @@ fn usage_text() -> String {
     "    exclusive, and --out uses exclusive creation (no overwrite).\n",
   )
   out.write_string(
+    "  - auto=true describes engine eligibility only. Check next --json for\n",
+  )
+  out.write_string(
+    "    can_record=false and always handle the result of record.\n",
+  )
+  out.write_string(
     "  - session saves write to a sibling temporary file first so a failed save\n",
   )
   out.write_string(

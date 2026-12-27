@@ -859,6 +859,78 @@ async function main() {
       assert(early.anchorSource === "USER" && !early.fixturePending && !early.activeFixtureId &&
         !early.sessionName, "startup demo must not override user input");
       mark("24_manual_input_before_fixture_index");
+
+      // Hold one completed response. Let the next initialization run normally.
+      await negBrowser.evaluate(`(() => {
+        const fetchNow = window.fetch.bind(window);
+        window.delayOne = suffix => {
+          window.releaseResponse = null;
+          window.wasmRequests = 0;
+          let held = false;
+          window.fetch = async (url, options) => {
+            if (String(url).endsWith("faulttrail.wasm")) window.wasmRequests++;
+            const res = await fetchNow(url, options);
+            if (!held && String(url).endsWith(suffix)) {
+              held = true;
+              await new Promise(resolve => { window.releaseResponse = resolve; });
+            }
+            return res;
+          };
+          document.querySelector("#btn-reinit").click();
+        };
+        window.pickSession = async name => {
+          const input = document.querySelector("#file-session");
+          const dt = new DataTransfer();
+          const bytes = await (await fetchNow("./fixtures/" + name)).arrayBuffer();
+          dt.items.add(new File([bytes], name));
+          input.files = dt.files;
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+      })()`);
+      const delayInit = async suffix => {
+        await negBrowser.evaluate(`window.delayOne(${JSON.stringify(suffix)})`);
+        await negBrowser.waitForCondition('typeof window.releaseResponse === "function"');
+      };
+      const ready = 'document.querySelector("#engine-badge").textContent === "WASM READY"';
+      for (const reset of [false, true]) {
+        await delayInit("faulttrail.wasm");
+        await negBrowser.evaluate('window.pickSession("case_b_conflict.session")');
+        await negBrowser.evaluate('window.pickSession("case_a_located.session")');
+        await negBrowser.waitForCondition('window.__FAULTTRAIL_UI_STATE__().sessionName === "case_a_located.session"');
+        if (reset) await negBrowser.evaluate('document.querySelector("#btn-reset").click()');
+        await negBrowser.evaluate("window.releaseResponse()");
+        await negBrowser.waitForCondition(ready);
+        const count = await negBrowser.evaluate('document.querySelectorAll(".commit-node").length');
+        assert(count === (reset ? 0 : 3), "25: inspect only the last surviving input");
+        assert(await negBrowser.evaluate('document.querySelector("#dl-session").disabled') === reset, "25: session download");
+      }
+      mark("25_early_session_replacement_and_reset");
+
+      await delayInit("build-manifest.json");
+      await negBrowser.evaluate('document.querySelector("#btn-reinit").click()');
+      await negBrowser.waitForCondition(ready);
+      await negBrowser.evaluate('window.pickSession("case_a_located.session")');
+      await negBrowser.waitForCondition('document.querySelectorAll(".commit-node").length === 3');
+      await negBrowser.evaluate('window.releaseResponse(); new Promise(resolve => setTimeout(resolve, 0))');
+      assert(await negBrowser.evaluate('window.wasmRequests === 1 && window.__FAULTTRAIL_BRIDGE__.getStatus().initialized'),
+        "26: obsolete manifest must not restart Wasm");
+      await negBrowser.evaluate('document.querySelector("#btn-inspect").click()');
+      assert(await negBrowser.evaluate('!document.querySelector("#btn-inspect").disabled && document.querySelectorAll(".commit-node").length === 3'),
+        "26: newer engine remains usable");
+      mark("26_stale_manifest_cannot_restart_engine");
+
+      // An old successful Wasm response must not undo the latest failure.
+      await delayInit("faulttrail.wasm");
+      blockWasm = true;
+      await negBrowser.evaluate('document.querySelector("#btn-reinit").click()');
+      await negBrowser.waitForCondition('document.querySelector("#engine-badge").textContent === "ENGINE UNAVAILABLE"');
+      await negBrowser.evaluate('window.releaseResponse(); new Promise(resolve => setTimeout(resolve, 0))');
+      assert(await negBrowser.evaluate('!window.__FAULTTRAIL_BRIDGE__.getStatus().initialized && document.querySelector("#btn-inspect").disabled'),
+        "27: late success must not revive an obsolete engine");
+      blockWasm = false;
+      await negBrowser.evaluate('document.querySelector("#btn-reinit").click()');
+      await negBrowser.waitForCondition(ready);
+      mark("27_late_wasm_after_newer_failure");
     } finally {
       await negBrowser.close();
       await negServer.close();

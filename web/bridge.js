@@ -49,6 +49,7 @@ function hasWasmMagic(bytes) {
 
 export class FaultTrailWasmBridge {
   constructor() {
+    this._initId = 0;
     this._instance = null;
     this._exports = null;
     this._initialized = false;
@@ -80,6 +81,9 @@ export class FaultTrailWasmBridge {
   }
 
   async initEngine({ wasmUrl = "./faulttrail.wasm" } = {}) {
+    const id = ++this._initId;
+    const superseded = () =>
+      makeBridgeError("init", 1, "INIT_SUPERSEDED", "engine", "A newer initialization took precedence");
     this._initialized = false;
     this._instance = null;
     this._exports = null;
@@ -93,7 +97,9 @@ export class FaultTrailWasmBridge {
     let response;
     try {
       response = await fetch(wasmUrl, { cache: "no-store" });
+      if (id !== this._initId) return superseded();
     } catch (err) {
+      if (id !== this._initId) return superseded();
       const msg = `Failed to fetch Wasm module (${wasmUrl}): ${err && err.message ? err.message : err}`;
       this._lastError = msg;
       return makeBridgeError("init", 1, "WASM_FETCH_FAILED", "network", msg);
@@ -108,7 +114,9 @@ export class FaultTrailWasmBridge {
     let rawBuf;
     try {
       rawBuf = await response.arrayBuffer();
+      if (id !== this._initId) return superseded();
     } catch (err) {
+      if (id !== this._initId) return superseded();
       const msg = `Failed to read Wasm response bytes: ${err && err.message ? err.message : err}`;
       this._lastError = msg;
       return makeBridgeError("init", 1, "WASM_READ_FAILED", "network", msg);
@@ -126,7 +134,9 @@ export class FaultTrailWasmBridge {
     let instantiated;
     try {
       instantiated = await WebAssembly.instantiate(wasmBytes, {});
+      if (id !== this._initId) return superseded();
     } catch (err) {
+      if (id !== this._initId) return superseded();
       const msg = `WebAssembly instantiation failed: ${err && err.message ? err.message : err}`;
       this._lastError = msg;
       return makeBridgeError("init", 1, "WASM_INSTANTIATE_FAILED", "engine", msg);

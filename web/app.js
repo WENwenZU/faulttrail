@@ -34,6 +34,7 @@ const state = {
   anchorEditSeq: 0,
   resetEpoch: 0,
   engineEpoch: 0,
+  engineLoading: false,
 
   // Strict pending-state ownership: fixture load vs independent local slots
   localSessionPending: false,
@@ -364,7 +365,7 @@ function cancelPendingFixture() {
 }
 
 function updateControls() {
-  const ready = bridge.getStatus().initialized;
+  const ready = !state.engineLoading && bridge.getStatus().initialized;
   const sessPending = isSessionPending();
   const manPending = isManifestPending();
   const sessionBlocked = !ready || sessPending;
@@ -447,6 +448,9 @@ function computeSessionViews() {
     state.lastAnalysisJsonBytes = null;
     state.lastAnalysisMdBytes = null;
     state.lastSealRawBytes = null;
+    state.verifyRes = null;
+    state.lastVerifyEpochKey = null;
+    state.lastVerifyJsonBytes = null;
     return insp;
   }
 
@@ -486,6 +490,7 @@ async function initAll({ autoLoadDefault = false } = {}) {
   // Phase 4B fix: cancel ALL in-flight fixture & local slot reads and synchronize
   // both internal state AND visible slot status text so Loading... never lingers.
   state.engineEpoch += 1;
+  state.engineLoading = true;
   state.fixtureSeq += 1;
   state.sessionSeq += 1;
   state.manifestSeq += 1;
@@ -531,8 +536,11 @@ async function initAll({ autoLoadDefault = false } = {}) {
     }
   }
 
+  // A late manifest must never reset an engine started by a newer request.
+  if (myEngineEpoch !== state.engineEpoch) return;
   const initRes = await bridge.initEngine({ wasmUrl: "./faulttrail.wasm" });
   if (myEngineEpoch !== state.engineEpoch) return;
+  state.engineLoading = false;
   renderEngineInfo();
   updateControls();
 
@@ -544,6 +552,8 @@ async function initAll({ autoLoadDefault = false } = {}) {
     return;
   }
   setEngineBadge("ok", "WASM READY");
+  // Only the current input survives a new selection or reset while Wasm loads.
+  if (state.sessionBytes && !isSessionPending()) runInspect();
   el.engineSummary.textContent = `MoonBit Wasm 已就绪（${bridge.getStatus().wasmBytes} bytes，${bridge.getStatus().exports.length} 导出）`;
 
   try {
@@ -663,8 +673,7 @@ async function loadSelectedFixture() {
     el.fixtureDesc.textContent = fx.description;
     updateControls();
 
-    // Immediately compute full live Wasm workbench views
-    runInspect();
+    if (!state.engineLoading && bridge.getStatus().initialized) runInspect();
     if (fx.id === "case_c_tampered" && state.manifestBytes) {
       setActiveTab("seal");
     } else if (fx.id.startsWith("case_d_")) {
@@ -732,7 +741,7 @@ async function handleSessionFileChange(evt) {
     state.sessionName = file.name || "investigation.session";
     el.sessionFileStatus.textContent = `${state.sessionName} (${state.sessionBytes.byteLength} bytes)`;
     updateControls();
-    runInspect();
+    if (!state.engineLoading && bridge.getStatus().initialized) runInspect();
   } catch (err) {
     if (!isCurrent()) return;
     state.localSessionPending = false;

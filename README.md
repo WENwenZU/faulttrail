@@ -7,10 +7,10 @@
 - **GitHub 仓库**：<https://github.com/WENwenZU/faulttrail>
 - **托管 CI（GitHub Actions）**：<https://github.com/WENwenZU/faulttrail/actions>
 - **在线演示工作台（GitHub Pages）**：<https://wenwenzu.github.io/faulttrail/>
-- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.2`）
+- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.3`）
 - **许可证**：Apache-2.0
 
-0.2.2 补充了会话写入上限提示，修正了工作台的来源标记和清单超限提示，减少了查询与撤回记录时的重复扫描。封存格式仍为 v1。详见 [更新记录](CHANGELOG.md)。
+0.2.3 将构建和持续集成迁移到 MoonBit RC3，修复了工作台连续初始化和提前导入文件时的状态问题。封存格式仍为 v1。详见 [更新记录](CHANGELOG.md)。
 
 ---
 
@@ -167,7 +167,7 @@ let decoded = @seal.decode_manifest_bytes(encoded).unwrap()
 let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.digests.seal_sha256))
 ```
 
-> 运行 `moon add WENwenZU/faulttrail@0.2.2`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.2"`。
+> 运行 `moon add WENwenZU/faulttrail@0.2.3`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.3"`。
 
 ---
 
@@ -187,6 +187,9 @@ let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.dige
 
 ## 读取结果与切换会话
 
+- `retest` 和 `analyze` 中的 `auto=true`（JSON 为 `engine_auto_testable=true`）只表示该位置符合引擎的重试条件。追加前请检查 `next --json` 是否返回 `can_record=false`，并处理 `record` 的实际退出码。
+- 工作台还在加载引擎时也可选择会话。引擎就绪后会检查最后一次选择的文件。点击重置会取消待检查的输入。
+
 - 当引擎仍能给出候选位置时，`next --json` 保留 `need-observation` 和退出码 0。如果无法继续追加，它会返回 `can_record=false`，并将下列命中的限制标为 `true`。观察额度用尽对应 `observation_budget_exhausted`，事件达到 10,000 条对应 `event_limit_reached`，修订号达到 1,000,000,000 对应 `revision_limit_reached`。撤回会新增事件，也不会返还观察额度。
 - 未标出上述限制时，写入仍需通过 4 MiB 会话大小和文件状态检查。存在冲突时请先人工复核，即使某个位置仍符合尝试次数限制。
 - Markdown 分析报告与 JSON 一样列出观察预算、步数预算的耗尽状态和 `suggestions_truncated`。默认最多显示 32 条建议，第 33 条触发截断提示。
@@ -196,7 +199,7 @@ let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.dige
 
 ## 测试与工程复现方法
 
-前提条件：MoonBit RC2 工具链（`moonc v1.0.0-rc2+ca74ebe6d`）、Node.js（推荐 `24.21.0`，>= 22）、本机 Chrome 或 Edge（可通过 `FAULTTRAIL_BROWSER` 指定路径），无需 `npm install`。
+构建与测试使用 MoonBit RC3（`moonc v1.0.0-rc3+59b6157b9`）、Node.js（推荐 `24.21.0`，>= 22）和 Chrome 或 Edge（可通过 `FAULTTRAIL_BROWSER` 指定路径）。无需 `npm install`。
 
 ```bash
 # 1. 工具链、格式、接口快照与双后端严格检查
