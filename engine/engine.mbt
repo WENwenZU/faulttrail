@@ -48,17 +48,17 @@ fn Meter::stopped(self : Meter) -> Bool {
 /// they cannot reach the underlying arrays, the sequence copy or the counters,
 /// so the invariants established by `new` and maintained by `accept` /
 /// `retract` cannot be edited from outside this package.
-pub struct Engine {
-  priv sequence : @version.Sequence
-  priv limits : Limits
-  priv attempt_limit : Int32
-  priv observations : Array[Observation]
-  priv active : Array[Bool]
-  priv good_at : Array[Int32]
-  priv bad_at : Array[Int32]
-  priv nonconclusive_at : Array[Int32]
-  priv retry_forbidden_at : Array[Int32]
-  priv mut next_id : Int32
+struct Engine {
+  sequence : @version.Sequence
+  limits : Limits
+  attempt_limit : Int32
+  observations : Array[Observation]
+  active : Array[Bool]
+  good_at : Array[Int32]
+  bad_at : Array[Int32]
+  nonconclusive_at : Array[Int32]
+  retry_forbidden_at : Array[Int32]
+  mut next_id : Int32
 }
 
 ///|

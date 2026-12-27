@@ -28,13 +28,13 @@ pub(all) enum Event {
 /// session, read through accessors that copy the log, and handed back to
 /// `Session::restore`; no caller can reach in and change what will be replayed.
 #derive(Eq, Debug)
-pub struct Snapshot {
-  priv semantic_version : Int32
-  priv digest : String
-  priv commit_count : Int32
-  priv attempt_limit : Int32
-  priv limits : @engine.Limits
-  priv events : Array[Event]
+struct Snapshot {
+  semantic_version : Int32
+  digest : String
+  commit_count : Int32
+  attempt_limit : Int32
+  limits : @engine.Limits
+  events : Array[Event]
 }
 
 ///|

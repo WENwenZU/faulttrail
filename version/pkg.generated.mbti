@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "WENwenZU/faulttrail/version"
 
 import {
@@ -22,9 +22,7 @@ pub(all) enum SeqError {
 }
 pub fn SeqError::message(Self) -> String
 
-pub struct Sequence {
-  // private fields
-}
+type Sequence
 pub fn Sequence::at(Self, Int32) -> String?
 pub fn Sequence::digest(Self) -> String
 pub fn Sequence::from_ids(Array[String], max_commits? : Int32) -> Result[Self, SeqError]

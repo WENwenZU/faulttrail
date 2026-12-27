@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "WENwenZU/faulttrail/engine"
 
 import {
@@ -40,9 +40,7 @@ pub(all) struct ConflictReport {
   why : String
 }
 
-pub struct Engine {
-  // private fields
-}
+type Engine
 pub fn Engine::attempt_limit(Self) -> Int32
 pub fn Engine::candidate_span(Self) -> Span?
 pub fn Engine::is_active(Self, Int32) -> Bool

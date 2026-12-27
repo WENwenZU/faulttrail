@@ -7,15 +7,13 @@
 /// truth" true rather than aspirational.
 
 ///|
-/// All state is private. In this toolchain `pub struct` alone does not hide
-/// fields, so privacy is declared per field; a caller cannot reach the internal
-/// engine, the event array or the sequence through the session value.
-pub struct Session {
-  priv sequence : @version.Sequence
-  priv engine : @engine.Engine
-  priv events : Array[Event]
-  priv limits : @engine.Limits
-  priv attempt_limit : Int32
+/// An opaque session keeps its engine and mutable event log private to this package.
+struct Session {
+  sequence : @version.Sequence
+  engine : @engine.Engine
+  events : Array[Event]
+  limits : @engine.Limits
+  attempt_limit : Int32
 }
 
 ///|

@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "WENwenZU/faulttrail/session"
 
 import {
@@ -27,9 +27,7 @@ pub(all) enum RestoreError {
 }
 pub fn RestoreError::message(Self) -> String
 
-pub struct Session {
-  // private fields
-}
+type Session
 pub fn Session::attempt_limit(Self) -> Int32
 pub fn Session::candidate_span(Self) -> @engine.Span?
 pub fn Session::events(Self) -> Array[Event]
@@ -47,9 +45,7 @@ pub fn Session::snapshot(Self) -> Snapshot
 pub fn Session::start(@version.Sequence, limits? : @engine.Limits, attempt_limit? : Int32) -> Result[Self, @engine.InvalidReport]
 
 #derive(Eq, @debug.Debug)
-pub struct Snapshot {
-  // private fields
-}
+type Snapshot
 pub fn Snapshot::attempt_limit(Self) -> Int32
 pub fn Snapshot::commit_count(Self) -> Int32
 pub fn Snapshot::digest(Self) -> String

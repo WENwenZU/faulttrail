@@ -12,7 +12,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, "..");
 
-const EXPECTED_MOONC_FRAGMENT = "1.0.0-rc2+ca74ebe6d";
+const EXPECTED_MOONC_FRAGMENT = "1.0.0-rc3+59b6157b9";
 const REQUIRED_FIXTURES = [
   "index.json",
   "case_a_located.session",
@@ -41,9 +41,9 @@ function sha256Hex(buf) {
 }
 
 function main() {
-  // 1. Verify exact MoonBit RC2 toolchain
+  // 1. Verify exact MoonBit RC3 toolchain
   const mooncVersion = runCmd("moonc", ["-v"]);
-  if (!mooncVersion.includes(EXPECTED_MOONC_FRAGMENT)) {
+  if (mooncVersion.split(/\s+/)[0] !== "v" + EXPECTED_MOONC_FRAGMENT) {
     throw new Error(
       `Expected moonc containing '${EXPECTED_MOONC_FRAGMENT}', got '${mooncVersion}'`
     );

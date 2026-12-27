@@ -44,7 +44,7 @@ moon run --target js examples/git_import
 moon run --target js cmd/faulttrail -- help
 ```
 
-工具链基线：`moonc v1.0.0-rc2+ca74ebe6d`（`moon 0.1.20261207`；历史首版基线为
+工具链基线：`moonc v1.0.0-rc3+59b6157b9`（`moon 0.1.20261218`；历史首版基线为
 `moon 0.1.20261028` / `moonc 0.10.18+6c83a7f62`）。历史基线上 `moon run` 单文件
 `.mbtx` 曾因核心包 `gzip` 别名冲突无法求解，故验证入口统一为包与测试，不要为了
 绕过它去改全局工具链或其他项目的配置文件。本仓的验收目标为 JS 与 Wasm。
@@ -64,8 +64,8 @@ moon run --target js cmd/faulttrail -- help
 
 ## 封装
 
-`Sequence`、`Engine`、`Session`、`Snapshot` 的字段一律 `priv`（本工具链里
-`pub struct` 不等于字段私有）。会话不得把内部引擎交出去，只提供
+`Sequence`、`Engine`、`Session`、`Snapshot` 使用字段对外不可见的 `struct`，
+对外只公开不透明类型。会话不得把内部引擎交出去，只提供
 `candidate_span` / `observations` / `is_active` / `events` 这类返回副本或标量的
 查询。改封装后要在临时探针包里重跑编译期负向证明（`seq.ids[0] = ...`、
 `s.engine()`、`snap.events` 必须编译失败），保留输出并删除探针包；这类记录不入库。

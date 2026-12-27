@@ -47,9 +47,9 @@ priv enum IdProblem {
 /// The only way to obtain a `Sequence` is through `from_ids`, so an instance
 /// always carries unique, non-blank, printable-ASCII identifiers in
 /// caller-supplied order.
-pub struct Sequence {
-  priv ids : Array[String]
-  priv positions : Map[String, Int32]
+struct Sequence {
+  ids : Array[String]
+  positions : Map[String, Int32]
 }
 
 ///|
