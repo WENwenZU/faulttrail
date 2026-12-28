@@ -7,6 +7,7 @@
 - **GitHub 仓库**：<https://github.com/WENwenZU/faulttrail>
 - **托管 CI（GitHub Actions）**：<https://github.com/WENwenZU/faulttrail/actions>
 - **在线演示工作台（GitHub Pages）**：<https://wenwenzu.github.io/faulttrail/>
+- **工作台录像**：[同一次提交出现相反结果，如何复核并撤回错误记录](https://raw.githubusercontent.com/WENwenZU/faulttrail/main/.github/demo/faulttrail-0.2.3-zh.mp4)（0.2.3，1 分 23 秒，MP4，中文合成旁白与图解） · [字幕](https://github.com/WENwenZU/faulttrail/blob/main/.github/demo/faulttrail-0.2.3-zh.srt)
 - **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.3`）
 - **许可证**：Apache-2.0
 
