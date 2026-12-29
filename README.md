@@ -15,6 +15,12 @@
 
 ---
 
+## 先看一次核验结果
+
+在[在线工作台](https://wenwenzu.github.io/faulttrail/)选择案例 C，点击“核验封存”。原结论为 `v2`，修改一条观察后变为 `v1`，核验结果应为 `CHANGED_OR_MISMATCH`。核验能发现记录变化，无法证明原始测试确实执行过。
+
+本版构建使用 MoonBit RC3 和 Node.js 24.21.0。网页构建脚本会检查 `moonc v1.0.0-rc3+59b6157b9`。下方历史对照表中的 RC2 对应 0.2.0。
+
 ## 为什么需要 FaultTrail
 
 传统单调二分定位（如 `git bisect`）假设提交历史上只存在唯一一个 `Good → Bad` 切换点。在实际排障中，调查经常遇到三类棘手问题，FaultTrail 旨在直接给出可追溯、可复核的结构化答案：
@@ -63,7 +69,7 @@
 node scripts/build_web.mjs
 node scripts/serve_web.mjs --port 4173 --base-path /
 # 或模拟 GitHub Pages 子路径部署：
-node scripts/serve_web.mjs --port 4173 --base-path /faulttrail/
+# node scripts/serve_web.mjs --port 4173 --base-path /faulttrail/
 ```
 
 ---
@@ -76,11 +82,12 @@ node scripts/serve_web.mjs --port 4173 --base-path /faulttrail/
 
 每个位置的 `--attempt-limit` 只统计仍有效的非确定观察。允许重试时，建议会标为 `retry-eligible`。会话文件最多保留 10,000 条事件，撤回也占一条。达到上限后不能追加记录或撤回，已有会话仍可读取。
 
-以下示例每次运行时通过 `mktemp -d` 在仓库外部创建独立临时目录（支持包含空格与中文的路径，可重复执行且不污染工作区或候选包），展示正常定位、封存、篡改检出与矛盾分析。在仓库根目录先执行 `moon build --target js` 构建 CLI 入口：
+在源码根目录用 Bash 运行整个代码块。首次构建需要获取依赖。示例在临时目录生成会话，随后验证正常记录、冲突和已变更记录。第 6、7 步会分别检查预期的退出码 5 和 7。
 
 ```bash
 set -euo pipefail
 
+moon build --target js
 CLI="_build/js/debug/build/cmd/faulttrail/faulttrail.js"
 DEMO_DIR="$(mktemp -d)"
 trap 'rm -rf -- "$DEMO_DIR"' EXIT
