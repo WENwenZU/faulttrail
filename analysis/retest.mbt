@@ -34,16 +34,33 @@ fn push_unique_int(items : Array[Int32], value : Int32) -> Unit {
 }
 
 ///|
-fn find_suggestion_index(
-  suggestions : Array[RetestSuggestion],
-  commit_index : Int32,
-) -> Int32? {
-  for i = 0; i < suggestions.length(); i = i + 1 {
-    if suggestions[i].commit_index == commit_index {
-      return Some(i)
-    }
+/// Stable counting sort for distances in [0, commit_count). Both callers
+/// collect items in ascending commit order, so equal keys keep that order.
+fn[T] order_by_distance(
+  items : Array[T],
+  commit_count : Int32,
+  key : (T) -> Int32,
+) -> Array[T] {
+  if items.length() < 2 {
+    return items
   }
-  None
+  let next = Array::make(commit_count, 0)
+  for item in items {
+    next[key(item)] += 1
+  }
+  let mut offset = 0
+  for i in 0..<commit_count {
+    let count = next[i]
+    next[i] = offset
+    offset += count
+  }
+  let ordered = Array::make(items.length(), items[0])
+  for item in items {
+    let k = key(item)
+    ordered[next[k]] = item
+    next[k] += 1
+  }
+  ordered
 }
 
 ///|
@@ -143,39 +160,8 @@ fn collect_p2_endpoints(
     }
   }
 
-  // Deterministic insertion sort by (min_dist asc, commit_index asc, failed_obs_id asc, passed_obs_id asc)
-  for a = 1; a < endpoints.length(); a = a + 1 {
-    let key = endpoints[a]
-    let mut b = a - 1
-    while b >= 0 {
-      let cur = endpoints[b]
-      let greater = cur.min_dist > key.min_dist ||
-        (
-          cur.min_dist == key.min_dist &&
-          (
-            cur.commit_index > key.commit_index ||
-            (
-              cur.commit_index == key.commit_index &&
-              (
-                cur.failed_obs_id > key.failed_obs_id ||
-                (
-                  cur.failed_obs_id == key.failed_obs_id &&
-                  cur.passed_obs_id > key.passed_obs_id
-                )
-              )
-            )
-          )
-        )
-      if greater {
-        endpoints[b + 1] = cur
-        b = b - 1
-      } else {
-        break
-      }
-    }
-    endpoints[b + 1] = key
-  }
-  endpoints
+  // Exactly one endpoint per participating commit, even on a distance tie.
+  order_by_distance(endpoints, n, ep => ep.min_dist)
 }
 
 ///|
@@ -189,6 +175,8 @@ fn build_retest_suggestions(
 ) -> (Array[RetestSuggestion], Bool) {
   let limit = if suggestion_limit < 1 { 1 } else { suggestion_limit }
   let raw : Array[RetestSuggestion] = []
+  let n = distributions.length()
+  let positions = Array::make(n, -1)
   let mut truncated = false
 
   let add_or_merge = fn(
@@ -201,43 +189,41 @@ fn build_retest_suggestions(
     engine_auto_testable : Bool,
     retest_guidance : String,
   ) -> Unit {
-    match find_suggestion_index(raw, commit_index) {
-      Some(pos) => {
-        let cur = raw[pos]
-        for rc in reason_codes {
-          push_unique_str(cur.reason_codes, rc)
-        }
-        for oid in obs_ids {
-          push_unique_int(cur.related_obs_ids, oid)
-        }
+    let pos = positions[commit_index]
+    if pos >= 0 {
+      let cur = raw[pos]
+      for rc in reason_codes {
+        push_unique_str(cur.reason_codes, rc)
       }
-      None =>
-        if raw.length() < limit {
-          let dist = distributions[commit_index]
-          let reasons : Array[String] = []
-          for rc in reason_codes {
-            push_unique_str(reasons, rc)
-          }
-          let oids : Array[Int32] = []
-          for oid in obs_ids {
-            push_unique_int(oids, oid)
-          }
-          raw.push({
-            rank: raw.length() + 1,
-            priority,
-            commit_index,
-            commit_id: dist.commit_id,
-            reason_codes: reasons,
-            explanation,
-            related_obs_ids: oids,
-            related_span,
-            active_observation_count: dist.active_observations,
-            engine_auto_testable,
-            retest_guidance,
-          })
-        } else {
-          truncated = true
-        }
+      for oid in obs_ids {
+        push_unique_int(cur.related_obs_ids, oid)
+      }
+    } else if raw.length() < limit {
+      let dist = distributions[commit_index]
+      let reasons : Array[String] = []
+      for rc in reason_codes {
+        push_unique_str(reasons, rc)
+      }
+      let oids : Array[Int32] = []
+      for oid in obs_ids {
+        push_unique_int(oids, oid)
+      }
+      positions[commit_index] = raw.length()
+      raw.push({
+        rank: raw.length() + 1,
+        priority,
+        commit_index,
+        commit_id: dist.commit_id,
+        reason_codes: reasons,
+        explanation,
+        related_obs_ids: oids,
+        related_span,
+        active_observation_count: dist.active_observations,
+        engine_auto_testable,
+        retest_guidance,
+      })
+    } else {
+      truncated = true
     }
   }
 
@@ -274,6 +260,11 @@ fn build_retest_suggestions(
   // P2: All cross-commit Bad -> Good inversion endpoints (O(n), independent of witness_limit)
   let p2_endpoints = collect_p2_endpoints(distributions)
   for ep in p2_endpoints {
+    // Still merge additional evidence into a retained P1 even at the cap.
+    if raw.length() >= limit && positions[ep.commit_index] < 0 {
+      truncated = true
+      continue
+    }
     let d = distributions[ep.commit_index]
     let partner = distributions[ep.partner_index]
     let (lo, hi) = if ep.commit_index < ep.partner_index {
@@ -311,30 +302,12 @@ fn build_retest_suggestions(
   }
 
   // P3: Widest transition intervals with unobserved/inconclusive candidate midpoints
-  let sorted_transitions : Array[TransitionSegment] = []
-  for seg in transitions {
-    if seg.candidate_lo < seg.candidate_hi {
-      sorted_transitions.push(seg)
-    }
-  }
-  for a = 1; a < sorted_transitions.length(); a = a + 1 {
-    let key = sorted_transitions[a]
-    let kw = key.candidate_hi - key.candidate_lo
-    let mut b = a - 1
-    while b >= 0 {
-      let bw = sorted_transitions[b].candidate_hi -
-        sorted_transitions[b].candidate_lo
-      let move_right = bw < kw ||
-        (bw == kw && sorted_transitions[b].candidate_lo > key.candidate_lo)
-      if move_right {
-        sorted_transitions[b + 1] = sorted_transitions[b]
-        b = b - 1
-      } else {
-        break
-      }
-    }
-    sorted_transitions[b + 1] = key
-  }
+  // Consecutive deterministic endpoints give disjoint gaps in sequence order.
+  // Reverse the width key so the widest gap comes first.
+  let gaps = transitions.filter(seg => seg.candidate_lo < seg.candidate_hi)
+  let sorted_transitions = order_by_distance(gaps, n, seg => {
+    n - (seg.candidate_hi - seg.candidate_lo)
+  })
 
   let global_blocked = observation_budget_exhausted || step_budget_exhausted
 

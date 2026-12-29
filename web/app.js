@@ -102,6 +102,7 @@ const el = {
   timelineViewport: document.getElementById("timeline-viewport"),
   transitionsBar: document.getElementById("transitions-bar"),
   commitSearch: document.getElementById("commit-search"),
+  commitSearchStatus: document.getElementById("commit-search-status"),
   btnCommitJump: document.getElementById("btn-commit-jump"),
   commitInspector: document.getElementById("commit-inspector"),
   paneConflicts: document.getElementById("pane-conflicts"),
@@ -315,6 +316,8 @@ function clearAllDerivedOutputs(reasonText) {
   state.verifyRes = null;
   state.selectedCommitIndex = 0;
   clearHighlights();
+  el.commitSearch.value = "";
+  setSearchFeedback("");
   state.lastSealRawBytes = null;
   state.lastAnalysisJsonBytes = null;
   state.lastAnalysisMdBytes = null;
@@ -378,6 +381,9 @@ function updateControls() {
   el.btnSeal.disabled = sessionBlocked;
   el.btnVerify.disabled = verifyBlocked;
   el.btnRunAll.disabled = verifyBlocked;
+  const searchBlocked = sessionBlocked || !state.analyzeRes?.ok;
+  el.commitSearch.disabled = searchBlocked;
+  el.btnCommitJump.disabled = searchBlocked;
 
   el.dlSession.disabled = !(
     !sessPending &&
@@ -622,7 +628,6 @@ async function loadSelectedFixture() {
   state.activeFixtureId = null;
 
   clearError();
-  el.commitSearch.value = "";
   clearAllDerivedOutputs(`Loading synthetic fixture ${fx.id}...`);
   el.fixtureDesc.textContent = `正在加载 ${fx.title}...`;
   el.sessionFileStatus.textContent = `Loading ${fx.id}.session...`;
@@ -1044,24 +1049,37 @@ function runFullSuite() {
   }
 }
 
+function setSearchFeedback(message) {
+  el.commitSearchStatus.hidden = !message;
+  el.commitSearchStatus.textContent = message;
+}
+
 function jumpToCommitByQuery() {
+  if (el.commitSearch.disabled || !state.analyzeRes?.ok) return;
   const q = el.commitSearch.value.trim();
-  if (!q || !state.analyzeRes || !state.analyzeRes.ok) return;
+  if (!q) return setSearchFeedback("请输入提交 ID。");
   const dists = state.analyzeRes.result.distributions || [];
-  const exact = dists.find((d) => d.commit_id === q);
-  const partial = exact || dists.find((d) => d.commit_id.includes(q));
-  if (partial) {
-    clearHighlights();
-    state.selectedCommitIndex = partial.commit_index;
-    renderWorkbench();
-    scrollTimelineToCommit(partial.commit_index);
+  let match = dists.find((d) => d.commit_id === q);
+  if (!match) {
+    const partial = dists.filter((d) => d.commit_id.includes(q));
+    if (partial.length === 0) return setSearchFeedback("未找到匹配的提交。");
+    if (partial.length > 1) {
+      return setSearchFeedback(`匹配到 ${partial.length} 个提交，请输入更完整的 ID。`);
+    }
+    match = partial[0];
   }
+  setSearchFeedback("");
+  clearHighlights();
+  state.selectedCommitIndex = match.commit_index;
+  renderWorkbench();
+  scrollTimelineToCommit(match.commit_index);
 }
 
 for (const btn of el.tabButtons) {
   btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
 }
 el.btnCommitJump.addEventListener("click", jumpToCommitByQuery);
+el.commitSearch.addEventListener("input", () => setSearchFeedback(""));
 el.commitSearch.addEventListener("keydown", (e) => {
   if (e.key === "Enter") jumpToCommitByQuery();
 });

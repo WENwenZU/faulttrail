@@ -97,8 +97,8 @@
         <h2>提交调查时间轴（按真实提交序列顺序）</h2>
         <div class="field-group">
           <label for="commit-search">按提交 ID 跳转：</label>
-          <input id="commit-search" type="search" placeholder="输入提交 ID 回车跳转" />
-          <button id="btn-commit-jump" type="button">跳转</button>
+          <input id="commit-search" type="search" placeholder="完整 ID 或唯一片段" aria-describedby="commit-search-status" disabled />
+          <button id="btn-commit-jump" type="button" disabled>跳转</button>
         </div>
         <div class="legend">
           <span class="pill st-good">✓ 仅通过</span>
@@ -109,6 +109,7 @@
           <span class="cn-retract-badge">↺ 含撤回历史</span>
         </div>
       </div>
+      <div id="commit-search-status" role="status" class="meta-line" hidden></div>
       <div id="timeline-viewport" class="timeline-viewport"></div>
       <div id="transitions-bar"></div>
     </section>

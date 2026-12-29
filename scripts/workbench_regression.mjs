@@ -386,6 +386,33 @@ async function main() {
     assert(st06.afterJump === 0 && st06.selectedAfterJump === 4, "06: search jump cleared conflict highlight and selected v4");
     mark("06_cross_commit_linkage_and_clear");
 
+    const jump = await browser.evaluate(`(() => {
+      const input = document.getElementById("commit-search");
+      const action = document.getElementById("btn-commit-jump");
+      const run = (q) => {
+        input.value = q;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        const cleared = !document.getElementById("commit-search-status")?.textContent;
+        action.click();
+        return {
+          index: window.__FAULTTRAIL_UI_STATE__().selectedCommitIndex,
+          message: document.getElementById("commit-search-status")?.textContent || "",
+          cleared,
+        };
+      };
+      const ambiguous = run("v");
+      const missing = run("unknown");
+      const unique = run("3");
+      const exact = run("v1");
+      const blank = run(" ");
+      return { ambiguous, missing, unique, exact, blank };
+    })()`);
+    assert(jump.ambiguous.index === 4 && jump.ambiguous.message.includes("5 个"), "ambiguous search must preserve v4 and explain the match count");
+    assert(jump.missing.index === 4 && jump.missing.message.includes("未找到"), "missing ID must preserve the selection");
+    assert(jump.unique.index === 3 && !jump.unique.message && jump.unique.cleared, "unique partial ID must select v3 and clear feedback");
+    assert(jump.exact.index === 1 && !jump.exact.message, "exact ID must select v1");
+    assert(jump.blank.index === 1 && jump.blank.message.includes("输入"), "empty search must prompt for an ID");
+
     // Helper inside browser to switch fixture and wait until loaded
     const loadFx = async (id) => {
       await browser.evaluate(`(() => {
@@ -400,6 +427,8 @@ async function main() {
 
     // 03 & 04. Switch all 7 fixtures + check case_a_located monotone localization & normal transition wording (NO conflict text!)
     await loadFx("case_a_located");
+    assert(await browser.evaluate('document.getElementById("commit-search").value === "" && document.getElementById("commit-search-status").textContent === ""'), "new session clears the previous search and its feedback");
+    mark("29_commit_search_requires_an_unambiguous_match");
     const st04 = await browser.evaluate(`(() => {
       const trChip = document.querySelector("#transitions-bar .tr-chip");
       if (trChip) trChip.click();
