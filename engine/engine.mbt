@@ -433,11 +433,16 @@ fn Engine::recommend(self : Engine, span : Span, meter : Meter) -> Outcome {
 
 ///|
 fn Engine::advice(self : Engine, index : Int32, span : Span) -> Outcome {
+  let kind = if self.nonconclusive_at[index] > 0 {
+    "retry-eligible"
+  } else {
+    "untested"
+  }
   NeedObservation({
     index,
     commit_id: self.commit_at(index),
     span,
-    why: "position \{index} is the closest untested candidate to the middle of \{span.lo}..\{span.hi}: a good verdict raises the lower bound to \{index + 1}, a bad verdict lowers the upper bound to \{index}",
+    why: "position \{index} is the closest \{kind} candidate to the middle of \{span.lo}..\{span.hi}: a good verdict raises the lower bound to \{index + 1}, a bad verdict lowers the upper bound to \{index}",
   })
 }
 

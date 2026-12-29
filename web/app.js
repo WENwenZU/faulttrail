@@ -401,6 +401,10 @@ function setEngineBadge(kind, text) {
 }
 
 function renderEngineInfo() {
+  if (state.engineLoading) {
+    renderKvGrid(el.engineInfo, [["Status", "INITIALIZING"]]);
+    return;
+  }
   const st = bridge.getStatus();
   const bm = state.buildManifest;
   const rows = [
@@ -491,6 +495,11 @@ async function initAll({ autoLoadDefault = false } = {}) {
   // both internal state AND visible slot status text so Loading... never lingers.
   state.engineEpoch += 1;
   state.engineLoading = true;
+  // Build metadata and demo paths belong to the previous engine generation.
+  // A missing optional response must leave no stale values behind.
+  state.buildManifest = null;
+  state.fixtures = [];
+  el.fixtureSelect.options.length = 1; // keep the placeholder
   state.fixtureSeq += 1;
   state.sessionSeq += 1;
   state.manifestSeq += 1;

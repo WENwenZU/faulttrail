@@ -162,7 +162,11 @@ test "retry policy is explicit: allowed retries stay available up to the limit" 
   let _ = subject.observe(7, @engine.Failed)
   let _ = subject.observe(4, @engine.Skipped, may_retry=true)
   match subject.outcome() {
-    NeedObservation(advice) => assert_eq(advice.index, 4)
+    NeedObservation(advice) => {
+      assert_eq(advice.index, 4)
+      assert_true(advice.why.contains("retry-eligible"))
+      assert_false(advice.why.contains("untested"))
+    }
     _ => assert_true(false)
   }
   let _ = subject.observe(4, @engine.TimedOut, may_retry=true)

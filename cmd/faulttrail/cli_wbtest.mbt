@@ -114,6 +114,32 @@ test "help entrypoints (help, --help, -h) all succeed and list all implemented o
 }
 
 ///|
+test "all subcommands reject duplicate options before touching session files" {
+  for
+    name in [
+      "start", "record", "retract", "next", "explain", "replay", "export", "seal",
+      "verify", "analyze", "retest",
+    ] {
+    assert_eq(
+      dispatch(name, ["--session", "first", "--session", "second"]),
+      EXIT_USAGE,
+    )
+    assert_eq(dispatch(name, ["--help"]), EXIT_OK)
+  }
+  assert_eq(dispatch("unknown", ["--help"]), EXIT_USAGE)
+  assert_eq(
+    dispatch("next", ["--session", "a", "--json", "--json"]),
+    EXIT_USAGE,
+  )
+  assert_eq(
+    dispatch("record", [
+      "--session", "a", "--commit", "v0", "--probe", "passed", "--retry", "--retry",
+    ]),
+    EXIT_USAGE,
+  )
+}
+
+///|
 test "next --json emits valid single-line JSON and matches text exit codes across all outcomes" {
   let dir = make_export_scratch("next_json")
 

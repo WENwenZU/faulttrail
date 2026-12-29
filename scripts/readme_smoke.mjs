@@ -97,6 +97,42 @@ function runSingleDemoPass(cliJs, runIndex, dirPrefix) {
       assert(sealSha === CASE_A_SHA, `expected seal_sha256 ${CASE_A_SHA}, got ${sealSha}`);
     });
 
+    const before = fs.readFileSync(sessPath);
+    const bad = "0".repeat(64);
+    for (const [first, last] of [[bad, CASE_A_SHA], [CASE_A_SHA, bad], [CASE_A_SHA, CASE_A_SHA]]) {
+      const r = runCli(cliJs, ["verify", "--session", sessPath, "--seal", sealPath,
+        "--expected-sha256", first, "--expected-sha256", last, "--json"]);
+      assert(r.exitCode === 2 && r.stdout === "" && r.stderr.includes("duplicate option: --expected-sha256"),
+        "duplicate anchor must fail in either order before verification");
+    }
+    const missing = path.join(tmpDir, "not-created.session");
+    const readError = runCli(cliJs, ["next", "--session", missing, "--json"]);
+    assert(readError.exitCode === 1 && readError.stdout === "" && readError.stderr.includes("error:"),
+      "JSON read errors go to stderr only");
+    const duplicate = runCli(cliJs, ["retract", "--session", missing, "--session", sessPath, "--observation", "0"]);
+    assert(duplicate.exitCode === 2 && duplicate.stdout === "" && duplicate.stderr.includes("duplicate option"),
+      "an ambiguous session must not be modified");
+    assert(before.equals(fs.readFileSync(sessPath)) && !fs.existsSync(missing), "no session changes");
+
+    if (runIndex === 1) {
+      const fullPath = path.join(tmpDir, "full.session");
+      const header = fs.readFileSync(path.join(repoRoot, "web/fixtures/case_d_obs_budget.session"), "utf8")
+        .replaceAll("\r\n", "\n").replace("limits 2 ", "limits 10000 ").replace("events 2", "events 10000")
+        .split("\nend")[0];
+      const events = Array.from({ length: 4999 }, (_, i) =>
+        `record ${i + 2} 1 passed 1 0\nretract ${i + 2}`).join("\n");
+      const full = header + "\n" + events + "\nend\n";
+      fs.writeFileSync(fullPath, full);
+      const next = runCli(cliJs, ["next", "--session", fullPath, "--json"]);
+      assert(next.exitCode === 0 && JSON.parse(next.stdout).event_limit_reached, "exactly 10000 events readable");
+      for (const args of [["record", "--commit", "v1", "--probe", "passed"], ["retract", "--observation", "0"]]) {
+        const r = runCli(cliJs, [...args, "--session", fullPath]);
+        assert(r.exitCode === 1 && r.stdout === "" && r.stderr.includes("event limit reached"),
+          "full session returns a clear append error");
+        assert(fs.readFileSync(fullPath, "utf8") === full, "full session preserved");
+      }
+    }
+
     checkStep(
       "verify --expected-sha256 --json (VERIFIED/MATCH)",
       ["verify", "--session", sessPath, "--seal", sealPath, "--expected-sha256", CASE_A_SHA, "--json"],

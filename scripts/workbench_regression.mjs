@@ -931,6 +931,33 @@ async function main() {
       await negBrowser.evaluate('document.querySelector("#btn-reinit").click()');
       await negBrowser.waitForCondition(ready);
       mark("27_late_wasm_after_newer_failure");
+
+      // Start with a populated workbench, lose both optional files, then recover.
+      const hasDemos = 'document.querySelector("#fixture-select").options.length > 1';
+      const hasHash = '/[0-9a-f]{64}/i.test(document.querySelector("#engine-info").textContent)';
+      await negBrowser.waitForCondition(hasDemos + " && " + hasHash);
+      await negBrowser.evaluate(`(() => {
+        const fetchNormally = window.fetch.bind(window);
+        window.fetch = async (url, options) => {
+          if (String(url).endsWith("build-manifest.json")) return new Response("", { status: 404 });
+          if (String(url).endsWith("fixtures/index.json")) {
+            window.indexMiss = true;
+            return new Response("", { status: 404 });
+          }
+          return fetchNormally(url, options);
+        };
+        window.restoreFetch = () => { window.fetch = fetchNormally; };
+        document.querySelector("#btn-reinit").click();
+      })()`);
+      await negBrowser.waitForCondition(ready + " && window.indexMiss");
+      assert(!await negBrowser.evaluate(hasHash), "28: previous Wasm SHA must be cleared");
+      assert(!await negBrowser.evaluate(hasDemos), "28: previous fixture list must be cleared");
+      await negBrowser.evaluate('window.pickSession("case_a_located.session")');
+      await negBrowser.waitForCondition('document.querySelectorAll(".commit-node").length === 3');
+      assert(!await negBrowser.evaluate(hasHash), "28: local inspect must not restore stale metadata");
+      await negBrowser.evaluate('window.restoreFetch(); document.querySelector("#btn-reinit").click()');
+      await negBrowser.waitForCondition(ready + " && " + hasDemos + " && " + hasHash);
+      mark("28_missing_optional_metadata_and_recovery");
     } finally {
       await negBrowser.close();
       await negServer.close();

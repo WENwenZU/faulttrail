@@ -100,9 +100,20 @@ fn usage_text() -> String {
     "  - --sequence and --repo/--from/--to are mutually exclusive.\n",
   )
   out.write_string(
-    "  - --sequence reads commit identifiers oldest first, one per line; blank lines\n",
+    "  - Use --help after a command for this guide. Duplicate options are errors.\n",
   )
-  out.write_string("    and lines starting with # are ignored.\n")
+  out.write_string(
+    "  - --sequence accepts up to 10000 unique IDs, oldest first, one per line.\n",
+  )
+  out.write_string(
+    "    Use printable ASCII (0x21..0x7E). Only empty lines and lines starting\n",
+  )
+  out.write_string(
+    "    with # are ignored. Spaces are not trimmed. Git endpoints must differ.\n",
+  )
+  out.write_string(
+    "  - --attempt-limit counts active non-conclusive probes per commit.\n",
+  )
   out.write_string(
     "  - --repo/--from/--to performs a read-only Git first-parent import, inclusive\n",
   )
@@ -208,9 +219,17 @@ fn parse_options(
       if i + 1 >= args.length() {
         return Err("option --\{name} needs a value")
       }
+      match values.get(name) {
+        Some(_) => return Err("duplicate option: --\{name}")
+        None => ()
+      }
       values.set(name, args[i + 1])
       i = i + 2
     } else if contains(flag_keys, name) {
+      match flags.get(name) {
+        Some(_) => return Err("duplicate option: --\{name}")
+        None => ()
+      }
       flags.set(name, true)
       i = i + 1
     } else {
@@ -323,21 +342,21 @@ fn cmd_start(args : Array[String]) -> Int32 {
       [],
     ) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(parsed) => parsed
   }
   let session_path = match required(parsed, "session") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
   }
   let attempt_limit = match optional_int(parsed, "attempt-limit", 1) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
@@ -346,14 +365,14 @@ fn cmd_start(args : Array[String]) -> Int32 {
   let max_observations = match
     optional_int(parsed, "max-observations", defaults.max_observations) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
   }
   let max_steps = match optional_int(parsed, "max-steps", defaults.max_steps) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
@@ -361,20 +380,20 @@ fn cmd_start(args : Array[String]) -> Int32 {
   // The command must not accept a value the file contract will reject later:
   // check every bound before anything is written.
   if attempt_limit < 1 || attempt_limit > @sessionfile.MAX_ATTEMPT_LIMIT {
-    println(
+    eprintln_stderr(
       "error: --attempt-limit must be in 1..\{@sessionfile.MAX_ATTEMPT_LIMIT}, got \{attempt_limit}",
     )
     return EXIT_USAGE
   }
   if max_observations < 1 ||
     max_observations > @sessionfile.MAX_OBSERVATIONS_LIMIT {
-    println(
+    eprintln_stderr(
       "error: --max-observations must be in 1..\{@sessionfile.MAX_OBSERVATIONS_LIMIT}, got \{max_observations}",
     )
     return EXIT_USAGE
   }
   if max_steps < 1 || max_steps > @sessionfile.MAX_STEPS_LIMIT {
-    println(
+    eprintln_stderr(
       "error: --max-steps must be in 1..\{@sessionfile.MAX_STEPS_LIMIT}, got \{max_steps}",
     )
     return EXIT_USAGE
@@ -389,38 +408,40 @@ fn cmd_start(args : Array[String]) -> Int32 {
     from_rev is Some(_) ||
     to_rev is Some(_)
   if sequence_path is Some(_) && git_mode {
-    println("error: use either --sequence or --repo/--from/--to, not both")
+    eprintln_stderr(
+      "error: use either --sequence or --repo/--from/--to, not both",
+    )
     return EXIT_USAGE
   }
   if sequence_path is None && !git_mode {
-    println("error: missing --sequence, or --repo with --from and --to")
+    eprintln_stderr("error: missing --sequence, or --repo with --from and --to")
     return EXIT_USAGE
   }
   let ids : Array[String] = if git_mode {
     let repo = match required(parsed, "repo") {
       Err(error) => {
-        println("error: \{error}")
+        eprintln_stderr("error: \{error}")
         return EXIT_USAGE
       }
       Ok(value) => value
     }
     let from = match required(parsed, "from") {
       Err(error) => {
-        println("error: \{error}")
+        eprintln_stderr("error: \{error}")
         return EXIT_USAGE
       }
       Ok(value) => value
     }
     let to = match required(parsed, "to") {
       Err(error) => {
-        println("error: \{error}")
+        eprintln_stderr("error: \{error}")
         return EXIT_USAGE
       }
       Ok(value) => value
     }
     match @gitio.import_range(repo, from, to, @sessionfile.MAX_SEQUENCE) {
       Err(error) => {
-        println("error: \{error}")
+        eprintln_stderr("error: \{error}")
         return EXIT_INPUT
       }
       Ok(range) => {
@@ -446,7 +467,7 @@ fn cmd_start(args : Array[String]) -> Int32 {
     }
     match read_ids(path) {
       Err(error) => {
-        println("error: \{error}")
+        eprintln_stderr("error: \{error}")
         return EXIT_INPUT
       }
       Ok(ids) => ids
@@ -455,7 +476,7 @@ fn cmd_start(args : Array[String]) -> Int32 {
   let sequence = match
     @version.Sequence::from_ids(ids, max_commits=@sessionfile.MAX_SEQUENCE) {
     Err(error) => {
-      println("error: \{error.message()}")
+      eprintln_stderr("error: \{error.message()}")
       return EXIT_INPUT
     }
     Ok(sequence) => sequence
@@ -467,14 +488,14 @@ fn cmd_start(args : Array[String]) -> Int32 {
       attempt_limit~,
     ) {
     Err(report) => {
-      println("error: \{report.code}: \{report.detail}")
+      eprintln_stderr("error: \{report.code}: \{report.detail}")
       return EXIT_INPUT
     }
     Ok(session) => session
   }
   let revision = match create(session_path, session) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
     Ok(revision) => revision
@@ -492,28 +513,28 @@ fn cmd_record(args : Array[String]) -> Int32 {
   let parsed = match
     parse_options(args, ["session", "commit", "probe"], ["retry"]) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(parsed) => parsed
   }
   let session_path = match required(parsed, "session") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
   }
   let commit = match required(parsed, "commit") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
   }
   let probe_text = match required(parsed, "probe") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
@@ -521,13 +542,13 @@ fn cmd_record(args : Array[String]) -> Int32 {
   let probe = match @sessionfile.probe_from_token(probe_text) {
     Some(probe) => probe
     None => {
-      println("error: unknown probe token: \{probe_text}")
+      eprintln_stderr("error: unknown probe token: \{probe_text}")
       return EXIT_USAGE
     }
   }
   let file = match load(session_path) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
     Ok(file) => file
@@ -539,14 +560,14 @@ fn cmd_record(args : Array[String]) -> Int32 {
   let observation = match
     file.session.observe_commit(commit, probe, may_retry~) {
     Err(error) => {
-      println("error: \{error.message()}")
+      eprintln_stderr("error: \{error.message()}")
       return record_error_exit(error)
     }
     Ok(observation) => observation
   }
   let revision = match update(session_path, file.session, file.revision) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
     Ok(revision) => revision
@@ -562,21 +583,21 @@ fn cmd_record(args : Array[String]) -> Int32 {
 fn cmd_retract(args : Array[String]) -> Int32 {
   let parsed = match parse_options(args, ["session", "observation"], []) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(parsed) => parsed
   }
   let session_path = match required(parsed, "session") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
   }
   let observation_text = match required(parsed, "observation") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
@@ -585,7 +606,7 @@ fn cmd_retract(args : Array[String]) -> Int32 {
     @sessionfile.parse_bounded_int(observation_text, "observation") {
     Ok(value) => value
     Err(_) => {
-      println(
+      eprintln_stderr(
         "error: option --observation is not a bounded integer: \{observation_text}",
       )
       return EXIT_USAGE
@@ -593,7 +614,7 @@ fn cmd_retract(args : Array[String]) -> Int32 {
   }
   let file = match load(session_path) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
     Ok(file) => file
@@ -602,11 +623,11 @@ fn cmd_retract(args : Array[String]) -> Int32 {
     Err(error) =>
       match error {
         @engine.NoSuchObservation(id) => {
-          println("error: no observation #\{id} in this session")
+          eprintln_stderr("error: no observation #\{id} in this session")
           return EXIT_INPUT
         }
         @engine.AlreadyRetracted(id) => {
-          println("error: observation #\{id} was already retracted")
+          eprintln_stderr("error: observation #\{id} was already retracted")
           return EXIT_INPUT
         }
       }
@@ -614,7 +635,7 @@ fn cmd_retract(args : Array[String]) -> Int32 {
   }
   let revision = match update(session_path, file.session, file.revision) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
     Ok(revision) => revision
@@ -628,21 +649,21 @@ fn cmd_retract(args : Array[String]) -> Int32 {
 fn cmd_next(args : Array[String]) -> Int32 {
   let parsed = match parse_options(args, ["session"], ["json"]) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(parsed) => parsed
   }
   let session_path = match required(parsed, "session") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
   }
   let file = match load(session_path) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
     Ok(file) => file
@@ -664,21 +685,21 @@ fn cmd_next(args : Array[String]) -> Int32 {
 fn cmd_explain(args : Array[String]) -> Int32 {
   let parsed = match parse_options(args, ["session"], []) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(parsed) => parsed
   }
   let session_path = match required(parsed, "session") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
   }
   let file = match load(session_path) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
     Ok(file) => file
@@ -691,21 +712,21 @@ fn cmd_explain(args : Array[String]) -> Int32 {
 fn cmd_replay(args : Array[String]) -> Int32 {
   let parsed = match parse_options(args, ["session"], []) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(parsed) => parsed
   }
   let session_path = match required(parsed, "session") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
   }
   let file = match load(session_path) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
     Ok(file) => file
@@ -718,7 +739,7 @@ fn cmd_replay(args : Array[String]) -> Int32 {
       attempt_limit=file.session.attempt_limit(),
     ) {
     Err(error) => {
-      println("replay: failed - \{error.message()}")
+      eprintln_stderr("replay: failed - \{error.message()}")
       return EXIT_INPUT
     }
     Ok(session) => session
@@ -737,7 +758,9 @@ fn cmd_replay(args : Array[String]) -> Int32 {
     )
     EXIT_OK
   } else {
-    println("replay: mismatch between the stored session and a fresh replay")
+    eprintln_stderr(
+      "replay: mismatch between the stored session and a fresh replay",
+    )
     EXIT_INPUT
   }
 }
@@ -746,21 +769,21 @@ fn cmd_replay(args : Array[String]) -> Int32 {
 fn cmd_export(args : Array[String]) -> Int32 {
   let parsed = match parse_options(args, ["session", "out"], []) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(parsed) => parsed
   }
   let session_path = match required(parsed, "session") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
   }
   let file = match load(session_path) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
     Ok(file) => file
@@ -774,7 +797,7 @@ fn cmd_export(args : Array[String]) -> Int32 {
     Some(path) =>
       match write_report(session_path, path, text) {
         Err(error) => {
-          println("error: \{error}")
+          eprintln_stderr("error: \{error}")
           EXIT_INPUT
         }
         Ok(_) => {
@@ -829,28 +852,28 @@ fn write_report(
 fn cmd_seal(args : Array[String]) -> Int32 {
   let parsed = match parse_options(args, ["session", "out"], []) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(parsed) => parsed
   }
   let session_path = match required(parsed, "session") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
   }
   let out_path = match required(parsed, "out") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
   }
   let file = match load(session_path) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
     Ok(file) => file
@@ -863,7 +886,7 @@ fn cmd_seal(args : Array[String]) -> Int32 {
     ) {
     Ok(bytes) => Some(@seal.sha256_bytes(bytes))
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
   }
@@ -871,20 +894,20 @@ fn cmd_seal(args : Array[String]) -> Int32 {
     @seal.create_seal_from_session_file(file, raw_session_sha256=raw_sha) {
     Ok(m) => m
     Err(error) => {
-      println("error: \{error.message()}")
+      eprintln_stderr("error: \{error.message()}")
       return EXIT_INPUT
     }
   }
   let encoded = match @seal.encode_manifest_checked(manifest) {
     Ok(text) => text
     Err(e) => {
-      println("error: \{e.message()}")
+      eprintln_stderr("error: \{e.message()}")
       return EXIT_INPUT
     }
   }
   match write_report(session_path, out_path, encoded) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       EXIT_INPUT
     }
     Ok(_) => {
@@ -983,21 +1006,21 @@ fn cmd_verify(args : Array[String]) -> Int32 {
   let parsed = match
     parse_options(args, ["session", "seal", "expected-sha256"], ["json"]) {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(parsed) => parsed
   }
   let session_path = match required(parsed, "session") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
   }
   let seal_path = match required(parsed, "seal") {
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_USAGE
     }
     Ok(value) => value
@@ -1008,7 +1031,7 @@ fn cmd_verify(args : Array[String]) -> Int32 {
       match @seal.normalize_expected_sha256(raw) {
         Ok(norm) => Some(norm)
         Err(error) => {
-          println("error: \{error}")
+          eprintln_stderr("error: \{error}")
           return EXIT_USAGE
         }
       }
@@ -1021,7 +1044,7 @@ fn cmd_verify(args : Array[String]) -> Int32 {
     read_bytes_bounded(seal_path, @seal.MAX_MANIFEST_BYTES, "seal manifest") {
     Ok(bytes) => bytes
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
   }
@@ -1033,14 +1056,14 @@ fn cmd_verify(args : Array[String]) -> Int32 {
     ) {
     Ok(bytes) => bytes
     Err(error) => {
-      println("error: \{error}")
+      eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
   }
   let session_text = match @seal.decode_utf8_strict(session_bytes) {
     Ok(text) => text
     Err(detail) => {
-      println("error: session file is not valid UTF-8: \{detail}")
+      eprintln_stderr("error: session file is not valid UTF-8: \{detail}")
       return EXIT_INPUT
     }
   }
@@ -1051,45 +1074,6 @@ fn cmd_verify(args : Array[String]) -> Int32 {
     print_verify_report(report)
   }
   verify_status_exit(report.status)
-}
-
-///|
-fn parse_options_no_dup(
-  args : Array[String],
-  value_keys : Array[String],
-  flag_keys : Array[String],
-) -> Result[Parsed, String] {
-  let values : Map[String, String] = Map([])
-  let flags : Map[String, Bool] = Map([])
-  let mut i = 0
-  while i < args.length() {
-    let token = args[i]
-    if token.length() < 3 || token[:2].to_owned() != "--" {
-      return Err("unexpected argument: \{token}")
-    }
-    let name = token[2:].to_owned()
-    if contains(value_keys, name) {
-      if i + 1 >= args.length() {
-        return Err("option --\{name} needs a value")
-      }
-      match values.get(name) {
-        Some(_) => return Err("duplicate option: --\{name}")
-        None => ()
-      }
-      values.set(name, args[i + 1])
-      i = i + 2
-    } else if contains(flag_keys, name) {
-      match flags.get(name) {
-        Some(_) => return Err("duplicate option: --\{name}")
-        None => ()
-      }
-      flags.set(name, true)
-      i = i + 1
-    } else {
-      return Err("unknown option: --\{name}")
-    }
-  }
-  Ok({ values, flags, })
 }
 
 ///|
@@ -1143,7 +1127,7 @@ fn print_analysis_text(report : @analysis.AnalysisReport) -> Unit {
 ///|
 fn cmd_analyze(args : Array[String]) -> Int32 {
   let parsed = match
-    parse_options_no_dup(args, ["session", "out"], ["json", "markdown"]) {
+    parse_options(args, ["session", "out"], ["json", "markdown"]) {
     Err(error) => {
       eprintln_stderr("error: \{error}")
       return EXIT_USAGE
@@ -1211,7 +1195,7 @@ fn cmd_analyze(args : Array[String]) -> Int32 {
 
 ///|
 fn cmd_retest(args : Array[String]) -> Int32 {
-  let parsed = match parse_options_no_dup(args, ["session"], ["json"]) {
+  let parsed = match parse_options(args, ["session"], ["json"]) {
     Err(error) => {
       eprintln_stderr("error: \{error}")
       return EXIT_USAGE
@@ -1258,28 +1242,33 @@ fn cmd_retest(args : Array[String]) -> Int32 {
 
 ///|
 fn dispatch(command : String, args : Array[String]) -> Int32 {
-  match command {
-    "start" => cmd_start(args)
-    "record" => cmd_record(args)
-    "retract" => cmd_retract(args)
-    "next" => cmd_next(args)
-    "explain" => cmd_explain(args)
-    "replay" => cmd_replay(args)
-    "export" => cmd_export(args)
-    "seal" => cmd_seal(args)
-    "verify" => cmd_verify(args)
-    "analyze" => cmd_analyze(args)
-    "retest" => cmd_retest(args)
+  let handler = match command {
+    "start" => cmd_start
+    "record" => cmd_record
+    "retract" => cmd_retract
+    "next" => cmd_next
+    "explain" => cmd_explain
+    "replay" => cmd_replay
+    "export" => cmd_export
+    "seal" => cmd_seal
+    "verify" => cmd_verify
+    "analyze" => cmd_analyze
+    "retest" => cmd_retest
     "help" | "--help" | "-h" => {
       usage()
-      EXIT_OK
+      return EXIT_OK
     }
     _ => {
-      println("error: unknown command: \{command}")
-      usage()
-      EXIT_USAGE
+      eprintln_stderr("error: unknown command: \{command}")
+      eprintln_stderr(usage_text())
+      return EXIT_USAGE
     }
   }
+  if args.length() == 1 && (args[0] == "--help" || args[0] == "-h") {
+    usage()
+    return EXIT_OK
+  }
+  handler(args)
 }
 
 ///|
@@ -1287,7 +1276,7 @@ fn main {
   let args = @env.args()
   // On the JS backend the runtime passes its own program and script paths first.
   let code = if args.length() <= 2 {
-    usage()
+    eprintln_stderr(usage_text())
     EXIT_USAGE
   } else {
     let rest : Array[String] = []

@@ -353,6 +353,11 @@ fn write_atomically(
       "revision \{revision} is outside 1..\{@sessionfile.MAX_REVISION}",
     )
   }
+  if session.events().length() > @sessionfile.MAX_EVENTS {
+    return Err(
+      "session event limit reached (\{@sessionfile.MAX_EVENTS} events, including retractions); cannot append another event",
+    )
+  }
   let text = @sessionfile.encode(session, revision)
   if text.length() > @sessionfile.MAX_FILE_BYTES {
     return Err(

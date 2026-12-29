@@ -8,10 +8,10 @@
 - **托管 CI（GitHub Actions）**：<https://github.com/WENwenZU/faulttrail/actions>
 - **在线演示工作台（GitHub Pages）**：<https://wenwenzu.github.io/faulttrail/>
 - **工作台录像**：[同一次提交出现相反结果，如何复核并撤回错误记录](https://raw.githubusercontent.com/WENwenZU/faulttrail/main/.github/demo/faulttrail-0.2.3-zh.mp4)（0.2.3，1 分 23 秒，MP4，中文合成旁白与图解） · [字幕](https://github.com/WENwenZU/faulttrail/blob/main/.github/demo/faulttrail-0.2.3-zh.srt)
-- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.3`）
+- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.4`）
 - **许可证**：Apache-2.0
 
-0.2.3 将构建和持续集成迁移到 MoonBit RC3，修复了工作台连续初始化和提前导入文件时的状态问题。封存格式仍为 v1。详见 [更新记录](CHANGELOG.md)。
+0.2.4 统一拒绝重复命令行选项，改进复测与事件上限提示，并在工作台重新初始化时清除旧摘要和样例。封存格式仍为 v1。详见 [更新记录](CHANGELOG.md)。
 
 ---
 
@@ -69,6 +69,12 @@ node scripts/serve_web.mjs --port 4173 --base-path /faulttrail/
 ---
 
 ## 最小可复现示例（CLI）
+
+运行 `faulttrail <子命令> --help` 可查看用法。同一个选项只能传一次，重复指定文件、核验摘要或开关会在读写前退出（码 2）。参数和文件错误写入标准错误流。使用 JSON 模式时，先检查退出码，再解析标准输出。核验发现差异时仍会输出结构化报告（码 7）。
+
+序列文件按从旧到新排列，最多 10,000 个不重复的提交 ID，每行一个。ID 使用可打印 ASCII（0x21 至 0x7E），不裁剪空白。空行和以 # 开头的行会跳过，纯空格行会报错。Git 导入包含首尾两个端点，二者必须指向不同提交。
+
+每个位置的 `--attempt-limit` 只统计仍有效的非确定观察。允许重试时，建议会标为 `retry-eligible`。会话文件最多保留 10,000 条事件，撤回也占一条。达到上限后不能追加记录或撤回，已有会话仍可读取。
 
 以下示例每次运行时通过 `mktemp -d` 在仓库外部创建独立临时目录（支持包含空格与中文的路径，可重复执行且不污染工作区或候选包），展示正常定位、封存、篡改检出与矛盾分析。在仓库根目录先执行 `moon build --target js` 构建 CLI 入口：
 
@@ -168,7 +174,7 @@ let decoded = @seal.decode_manifest_bytes(encoded).unwrap()
 let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.digests.seal_sha256))
 ```
 
-> 运行 `moon add WENwenZU/faulttrail@0.2.3`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.3"`。
+> 运行 `moon add WENwenZU/faulttrail@0.2.4`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.4"`。
 
 ---
 
