@@ -732,7 +732,7 @@ async function main() {
     const restored = await uiState();
     assert(restored.anchorSource === "USER" && restored.manifestSource === "USER" &&
       (await runVerifyWithAnchor(null)).env.result.status === "VERIFIED", "29: restored manifest and manual anchor");
-    mark("29_reselect_local_files_at_same_path");
+    mark("30_reselect_local_files_at_same_path");
     await click("btn-reset");
     await loadFx("case_a_located");
 
@@ -860,6 +860,192 @@ async function main() {
       vpReport[`${w}x${h}`] = `ok (${metrics.scrollWidth}/${metrics.innerWidth})`;
     }
     mark("21_four_desktop_viewports", vpReport);
+
+    // The page clips horizontal overflow. Check each control, not just scrollWidth.
+    await loadFx("case_b_conflict");
+    await browser.evaluate('document.querySelector("#btn-run-all").click()');
+    await browser.waitForCondition('document.querySelector("#pane-conflicts .witness-card") && document.querySelector("#pane-retest .retest-card")');
+    for (const width of [390, 320]) {
+      await browser.send("Emulation.setDeviceMetricsOverride", { width, height: 820, deviceScaleFactor: 1, mobile: false });
+      const fits = await browser.evaluate(`(() => {
+        const items = document.querySelectorAll("#fixture-select, input, .tab-btn, .ov-card");
+        return items.length > 9 && [...items].every(el => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.left >= -0.5 && r.right <= document.documentElement.clientWidth + 0.5;
+        });
+      })()`);
+      assert(fits, "31: fields or results clipped at width " + width);
+    }
+    mark("31_narrow_controls_and_overview");
+
+    const pressKey = async (key, windowsVirtualKeyCode) => {
+      for (const type of ["keyDown", "keyUp"]) {
+        const text = type === "keyDown" && key === "Enter" ? "\r" : "";
+        await browser.send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode, text });
+      }
+    };
+    await browser.evaluate('document.querySelector("#tab-conflicts").click(); document.querySelector("#tab-conflicts").focus()');
+    for (const [key, code, target] of [["ArrowRight", 39, "transitions"], ["End", 35, "seal"], ["Home", 36, "conflicts"]]) {
+      await pressKey(key, code);
+      const tab = await browser.evaluate(`(() => {
+        const t = document.activeElement;
+        const panel = document.getElementById(t.getAttribute("aria-controls"));
+        return t.getAttribute("aria-selected") === "true" && panel?.getClientRects().length
+          && document.querySelectorAll('.tab-btn[tabindex="0"]').length === 1 && t.dataset.tab;
+      })()`);
+      assert(tab === target, "32: wrong focus, selection or panel after " + key);
+    }
+    for (const name of ["conflicts", "retest"]) {
+      await browser.evaluate(`document.querySelector("#tab-${name}").click()`);
+      assert(await browser.evaluate('!document.querySelector("button summary, button details")'), "32: nested disclosure");
+      const before = await browser.evaluate('window.__FAULTTRAIL_UI_STATE__().selectedCommitIndex');
+      await browser.evaluate(`document.querySelector("#pane-${name} details summary").focus()`);
+      await pressKey("Enter", 13);
+      assert(await browser.evaluate('document.activeElement.closest("details")?.open && window.__FAULTTRAIL_UI_STATE__().selectedCommitIndex === ' + JSON.stringify(before)), "32: disclosure must open without selecting a commit in " + name);
+      await browser.evaluate(`document.querySelector("#pane-${name} button.witness-card, #pane-${name} button.retest-card").focus()`);
+      await pressKey("Enter", 13);
+      assert(await browser.evaluate('document.activeElement.matches(".commit-node.is-selected.is-highlighted")'), "32: lost focus after " + name);
+      await pressKey("End", 35);
+      assert(await browser.evaluate('document.activeElement.dataset.commitIndex === "4" && document.querySelectorAll(\'.commit-node[tabindex="0"]\').length === 1'), "32: commit toolbar must be one Tab stop");
+      await pressKey("Enter", 13);
+      assert(await browser.evaluate('window.__FAULTTRAIL_UI_STATE__().selectedCommitIndex === 4 && document.activeElement.matches(".commit-node.is-selected")'), "32: Enter must select and retain focus");
+    }
+    mark("32_keyboard_tabs_evidence_and_commit_focus");
+
+    // Long local histories have full-width Git IDs and may select an off-screen witness.
+    const historyIds = Array.from({ length: 400 }, (_, i) => i.toString(16).padStart(40, "0"));
+    const historySeq = path.join(tmpDir, "history.seq");
+    const historyFile = path.join(tmpDir, "history.session");
+    fs.writeFileSync(historySeq, historyIds.join("\n") + "\n");
+    assert(runCli(cliJs, ["start", "--sequence", historySeq, "--session", historyFile]).exitCode === 0, "33: start");
+    for (const i of [0, 396, 397, 398, 399]) {
+      const probe = i === 396 || i === 398 ? "failed" : "passed";
+      assert(runCli(cliJs, ["record", "--session", historyFile, "--commit", historyIds[i], "--probe", probe]).exitCode === 0, "33: record");
+    }
+    await pickLocal("file-session", "history.session", fs.readFileSync(historyFile));
+    const history = await uiState();
+    assert(!history.activeFixtureId && history.anchorSource === "NONE" && history.manifestSource === "NONE" &&
+      !history.hasVerifyCache && !history.highlightSource && history.selectedCommitIndex === 396, "33: replace demo");
+    const selectedInView = () => browser.evaluate(`(() => {
+      const r = document.querySelector(".commit-node.is-selected").getBoundingClientRect();
+      const v = document.getElementById("timeline-viewport").getBoundingClientRect();
+      return r.left >= v.left && r.right <= v.right;
+    })()`);
+    for (const width of [320, 390]) {
+      await browser.send("Emulation.setDeviceMetricsOverride", { width, height: 820, deviceScaleFactor: 1, mobile: false });
+      assert(await browser.evaluate(`(() => {
+        const chips = [...document.querySelectorAll(".tr-chip")];
+        return chips.length === 4 && chips.every(chip => {
+          const r = chip.getBoundingClientRect();
+          return r.left >= 0 && r.right <= document.documentElement.clientWidth && chip.scrollWidth <= chip.clientWidth;
+        });
+      })()`), "33: transition IDs clipped at " + width);
+      assert(await selectedInView(), "33: initial selection outside the timeline");
+    }
+    await browser.evaluate('document.querySelector(".commit-node.is-selected").focus()');
+    await pressKey("End", 35);
+    await pressKey("Enter", 13);
+    await pressKey("Tab", 9);
+    assert(await browser.evaluate('document.activeElement.matches(".tr-chip")'), "33: enter interval strip");
+    await pressKey("End", 35);
+    assert(await browser.evaluate('document.activeElement.dataset.transitionIndex === "3"') &&
+      (await uiState()).selectedCommitIndex === 399, "33: interval navigation without selection");
+    await pressKey("Tab", 9);
+    assert(await browser.evaluate('document.activeElement.matches(".tab-btn")'), "33: leave interval strip with Tab");
+    await browser.evaluate('document.querySelector("#btn-inspect").focus()');
+    await pressKey("Enter", 13);
+    assert(await selectedInView() && (await uiState()).selectedCommitIndex === 399 &&
+      await browser.evaluate('document.activeElement.id === "btn-inspect"'), "33: inspect keeps selection visible without stealing focus");
+    mark("33_local_history_navigation_and_wrapping");
+
+    // Finish an asynchronous manifest read while a user examines the session evidence.
+    await click("tab-conflicts");
+    await browser.evaluate(`(() => {
+      const read = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = async function () {
+        File.prototype.arrayBuffer = read;
+        const bytes = await read.call(this);
+        await new Promise(resolve => { window.finishManifestRead = resolve; });
+        return bytes;
+      };
+    })()`);
+    const reading = pickLocal("file-manifest", "external.json", caseASealBuf);
+    await browser.waitForCondition("!!window.finishManifestRead");
+    await browser.evaluate('document.querySelector("#pane-conflicts summary").focus()');
+    await pressKey("Enter", 13);
+    await browser.evaluate("window.finishManifestRead()");
+    await reading;
+    assert(await browser.evaluate('document.activeElement.matches("#pane-conflicts details[open] summary")'),
+      "34: completing the read must preserve focus and the open explanation");
+    await browser.evaluate('document.querySelector("#input-expected-sha").focus()');
+    await browser.send("Input.insertText", { text: CASE_A_ANCHOR });
+    assert(await browser.evaluate('!!document.querySelector("#pane-conflicts details[open]")') &&
+      await selectedInView() && (await uiState()).anchorSource === "USER", "34: editing anchor preserves the investigation");
+    await click("btn-reset");
+    assert(await browser.evaluate('!document.querySelector(".commit-node, .tr-chip, .raw-explain")'), "34: reset clears old evidence");
+    mark("34_manifest_read_preserves_keyboard_focus");
+
+    // Page overflow is hidden. Measure the text itself inside each evidence card.
+    const checkInspectorIds = async (ids, index, paired, width) => {
+      const partner = paired ? "关联提交 " + ids[1 - index] + " (#" + (1 - index) + ")" : null;
+      const fits = await browser.evaluate(`(() => {
+        const inspector = document.getElementById("commit-inspector");
+        const panel = inspector.closest(".panel");
+        const contains = (box, rect) =>
+          rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5 &&
+          rect.top >= box.top - 0.5 && rect.bottom <= box.bottom + 0.5;
+        const inside = (label, card, expected) => {
+          const range = document.createRange();
+          range.selectNodeContents(label);
+          const text = range.getBoundingClientRect();
+          const badge = label.getBoundingClientRect();
+          const selection = getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          const exact = selection.toString() === expected;
+          selection.removeAllRanges();
+          return exact && text.width > 0 && text.height > 0 &&
+            text.left >= -0.5 && text.right <= document.documentElement.clientWidth + 0.5 &&
+            contains(badge, text) && [card, panel].every(el => {
+              const box = el.getBoundingClientRect();
+              return contains(box, text) && contains(box, badge);
+            });
+        };
+        const head = inspector.querySelector(".inspector-head");
+        const linked = inspector.querySelector(".obs-row-main .pill");
+        const expected = ${JSON.stringify(partner)};
+        return inside(head.querySelector(".mono-strong"), head, ${JSON.stringify(ids[index])}) &&
+          (expected === null ? !linked : linked && inside(linked, linked.closest(".obs-row"), expected));
+      })()`);
+      assert(fits, `35: inspector text changed or clipped at ${width}, ID length ${ids[index].length}, paired=${paired}`);
+    };
+    const idPairs = [
+      ["d".repeat(40), "0123456789abcdef".repeat(4)],
+      ["a" + "!".repeat(100), "b" + ")".repeat(100)],
+      ["tag/<b>&'|+\"".repeat(8), "z".repeat(4096)],
+    ];
+    for (const [n, ids] of idPairs.entries()) {
+      const seq = path.join(tmpDir, "pair-" + n + ".seq");
+      const session = path.join(tmpDir, "pair-" + n + ".session");
+      fs.writeFileSync(seq, ids.join("\n") + "\n");
+      assert(runCli(cliJs, ["start", "--sequence", seq, "--session", session]).exitCode === 0, "35: start");
+      for (const [i, probe] of ["failed", "passed"].entries()) {
+        assert(runCli(cliJs, ["record", "--session", session, "--commit", ids[i], "--probe", probe]).exitCode === 0, "35: record");
+      }
+      await pickLocal("file-session", path.basename(session), fs.readFileSync(session));
+      await click("tab-conflicts");
+      for (const width of [320, 390, 1280]) {
+        await browser.send("Emulation.setDeviceMetricsOverride", { width, height: 820, deviceScaleFactor: 1, mobile: false });
+        for (const [selector, i, paired] of [[".commit-node", 0, false], [".witness-card", 0, true], [".tr-chip", 1, true]]) {
+          await browser.evaluate(`document.querySelector("${selector}").focus()`);
+          await pressKey("Enter", 13);
+          assert((await uiState()).selectedCommitIndex === i &&
+            await browser.evaluate('document.activeElement.matches(".commit-node.is-selected")'), "35: selection and focus");
+          await checkInspectorIds(ids, i, paired, width);
+        }
+      }
+    }
+    mark("35_inspector_commit_text_bounds");
 
     assert(exceptions.length === 0, `Uncaught exceptions: ${exceptions.join("; ")}`);
     assert(consoleErrors.length === 0, `Unexpected console.error: ${consoleErrors.join("; ")}`);

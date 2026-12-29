@@ -213,7 +213,35 @@ export function renderOverviewCards(container, ctx) {
   }
 }
 
+// Both strips may contain thousands of buttons. Arrow keys move focus within
+// each strip, while Tab leaves it and Enter or Space activates the button.
+function setupTimelineToolbar(strip, label) {
+  strip.setAttribute("role", "toolbar");
+  strip.setAttribute("aria-label", label + "，左右方向键移动，回车选择");
+  const first = strip.querySelector("button");
+  if (!strip.querySelector('button[tabindex="0"]')) first.tabIndex = 0;
+  strip.addEventListener("keydown", (event) => {
+    const current = event.target.closest("button");
+    if (!current || event.altKey || event.ctrlKey || event.metaKey) return;
+    let next;
+    switch (event.key) {
+      case "ArrowLeft": next = current.previousElementSibling; break;
+      case "ArrowRight": next = current.nextElementSibling; break;
+      case "Home": next = first; break;
+      case "End": next = strip.lastElementChild; break;
+      default: return;
+    }
+    event.preventDefault();
+    if (!next?.matches("button")) return;
+    current.tabIndex = -1;
+    next.tabIndex = 0;
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+}
+
 export function renderTimeline(container, transitionsBar, ctx, callbacks) {
+  const previousScroll = container.scrollLeft;
   clearNode(container);
   clearNode(transitionsBar);
 
@@ -257,22 +285,23 @@ export function renderTimeline(container, transitionsBar, ctx, callbacks) {
     ]
       .filter(Boolean)
       .join(" ");
+    btn.tabIndex = isSelected ? 0 : -1;
     btn.dataset.commitIndex = String(d.commit_index);
     btn.dataset.commitId = d.commit_id;
     btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
 
-    const top = el("div", "cn-top");
+    const top = el("span", "cn-top");
     top.appendChild(el("span", "cn-idx", `#${d.commit_index}`));
     top.appendChild(el("span", "cn-sym", meta.sym));
     btn.appendChild(top);
 
-    const idEl = el("div", "cn-id", d.commit_id);
+    const idEl = el("span", "cn-id", d.commit_id);
     idEl.title = d.commit_id;
     btn.appendChild(idEl);
 
-    btn.appendChild(el("div", "cn-label", meta.label));
+    btn.appendChild(el("span", "cn-label", meta.label));
 
-    const counts = el("div", "cn-counts");
+    const counts = el("span", "cn-counts");
     const p = d.active_probes;
     const parts = [];
     if (p.passed > 0) parts.push(`P:${p.passed}`);
@@ -284,19 +313,31 @@ export function renderTimeline(container, transitionsBar, ctx, callbacks) {
     btn.appendChild(counts);
 
     if (d.retracted_observations > 0) {
-      btn.appendChild(el("div", "cn-retract-badge", `↺ 已撤回 ${d.retracted_observations}`));
+      btn.appendChild(el("span", "cn-retract-badge", `↺ 已撤回 ${d.retracted_observations}`));
     }
     if (d.retry_forbidden) {
-      btn.appendChild(el("div", "cn-flag-badge", "禁止重试"));
+      btn.appendChild(el("span", "cn-flag-badge", "禁止重试"));
     }
     if (locatedIdx === d.commit_index) {
-      btn.appendChild(el("div", "cn-located-badge", "单调定位点"));
+      btn.appendChild(el("span", "cn-located-badge", "单调定位点"));
     }
 
     btn.addEventListener("click", () => callbacks.onSelectCommit(d.commit_index));
     track.appendChild(btn);
   }
+  setupTimelineToolbar(track, "提交序列");
   container.appendChild(track);
+  // Inspect can select a witness far into the history. Only scroll the
+  // timeline here, leaving page position and keyboard focus to the user.
+  container.scrollLeft = previousScroll;
+  const selected = track.querySelector(".is-selected");
+  if (selected) {
+    const view = container.getBoundingClientRect();
+    const item = selected.getBoundingClientRect();
+    if (item.left < view.left || item.right > view.right) {
+      container.scrollLeft += (item.left + item.right - view.left - view.right) / 2;
+    }
+  }
 
   // Transition interval strip beneath timeline
   if (Array.isArray(ana.transitions) && ana.transitions.length > 0) {
@@ -311,6 +352,7 @@ export function renderTimeline(container, transitionsBar, ctx, callbacks) {
         ctx.highlightSpan.lo === tr.candidate_span.lo &&
         ctx.highlightSpan.hi === tr.candidate_span.hi;
       chip.className = `tr-chip ${isGoodToBad ? "tr-g2b" : "tr-b2g"} ${activeSpan ? "is-active" : ""}`;
+      chip.tabIndex = activeSpan ? 0 : -1;
       chip.dataset.transitionIndex = String(idx);
       const arrow = isGoodToBad ? "通过 → 失败" : "失败 → 通过";
       const gapNote = tr.has_evidence_gap
@@ -320,6 +362,7 @@ export function renderTimeline(container, transitionsBar, ctx, callbacks) {
       chip.addEventListener("click", () => callbacks.onSelectTransition(tr));
       strip.appendChild(chip);
     });
+    setupTimelineToolbar(strip, "状态切换区间");
     transitionsBar.appendChild(strip);
   } else {
     transitionsBar.appendChild(
@@ -426,6 +469,16 @@ export function renderCommitInspector(container, ctx) {
   container.appendChild(obsSection);
 }
 
+// The disclosure has its own keyboard action. It cannot be nested inside
+// the button that selects a commit and replaces the surrounding view.
+function appendEvidence(list, card, explanation) {
+  const entry = el("div", "evidence-entry");
+  const details = el("details", "raw-explain");
+  details.append(el("summary", "", "原始引擎说明"), el("div", "mono-small", explanation));
+  entry.append(card, details);
+  list.appendChild(entry);
+}
+
 export function renderConflictsPanel(container, ctx, callbacks) {
   clearNode(container);
   const ana = ctx.analyzeRes && ctx.analyzeRes.ok ? ctx.analyzeRes.result : null;
@@ -498,13 +551,14 @@ export function renderConflictsPanel(container, ctx, callbacks) {
     const card = document.createElement("button");
     card.type = "button";
     card.className = `witness-card ${isActive ? "is-active" : ""} ${item.isPrimary ? "is-primary-witness" : ""}`;
+    card.setAttribute("aria-pressed", String(isActive));
     card.dataset.witnessKey = item.key;
     card.dataset.witnessKind = w.kind;
     card.dataset.isPrimary = item.isPrimary ? "true" : "false";
     card.dataset.failedObsId = String(w.failed.obs_id);
     card.dataset.passedObsId = String(w.passed.obs_id);
 
-    const hdr = el("div", "wc-head");
+    const hdr = el("span", "wc-head");
     if (item.isPrimary) {
       hdr.appendChild(el("span", "pill st-bad", "主冲突证据"));
     }
@@ -521,7 +575,7 @@ export function renderConflictsPanel(container, ctx, callbacks) {
     card.appendChild(hdr);
 
     const pair = el(
-      "div",
+      "span",
       "wc-pair",
       `Failed obs #${w.failed.obs_id} @ ${w.failed.commit_id} (提交 #${w.failed.commit_index}, 事件 ${w.failed.event_pos})  vs  Passed obs #${w.passed.obs_id} @ ${w.passed.commit_id} (提交 #${w.passed.commit_index}, 事件 ${w.passed.event_pos})`
     );
@@ -531,17 +585,10 @@ export function renderConflictsPanel(container, ctx, callbacks) {
       w.kind === "SAME_COMMIT_CONFLICT"
         ? `提交 ${w.failed.commit_id} 同时存在有效失败观察 #${w.failed.obs_id} 与通过观察 #${w.passed.obs_id}，无法满足单一单调边界。`
         : `较早提交 ${w.failed.commit_id} 的失败观察 #${w.failed.obs_id} 与较晚提交 ${w.passed.commit_id} 的通过观察 #${w.passed.obs_id} 构成逆序，无法满足单调回归假设。`;
-    card.appendChild(el("div", "wc-why", zhSummary));
-
-    const det = document.createElement("details");
-    det.className = "raw-explain";
-    det.addEventListener("click", (e) => e.stopPropagation());
-    det.appendChild(el("summary", "", "原始引擎说明"));
-    det.appendChild(el("div", "mono-small", w.explanation));
-    card.appendChild(det);
+    card.appendChild(el("span", "wc-why", zhSummary));
 
     card.addEventListener("click", () => callbacks.onSelectWitness(item.key, w));
-    list.appendChild(card);
+    appendEvidence(list, card, w.explanation);
   });
   container.appendChild(list);
 }
@@ -587,14 +634,14 @@ export function renderTransitionsPanel(container, ctx, callbacks) {
     card.dataset.spanLo = String(tr.candidate_span.lo);
     card.dataset.spanHi = String(tr.candidate_span.hi);
 
-    const hdr = el("div", "wc-head");
+    const hdr = el("span", "wc-head");
     hdr.appendChild(el("span", `pill ${isG2B ? "st-bad" : "st-good"}`, isG2B ? "通过 → 失败 (GOOD_TO_BAD)" : "失败 → 通过 (BAD_TO_GOOD)"));
     hdr.appendChild(el("span", "mono-strong", `候选区间 [${tr.candidate_span.lo}, ${tr.candidate_span.hi}]`));
     card.appendChild(hdr);
 
     card.appendChild(
       el(
-        "div",
+        "span",
         "wc-pair",
         `起点 ${tr.from_commit_id} (#${tr.from_index}, obs ${tr.from_obs_ids.map((x) => `#${x}`).join(",")})  →  终点 ${tr.to_commit_id} (#${tr.to_index}, obs ${tr.to_obs_ids.map((x) => `#${x}`).join(",")})`
       )
@@ -602,7 +649,7 @@ export function renderTransitionsPanel(container, ctx, callbacks) {
     const gapText = tr.has_evidence_gap
       ? `存在中间证据缺口：未测 ${tr.gap_unobserved_count} · 非决定性 ${tr.gap_inconclusive_count} · 混合 ${tr.gap_mixed_count}`
       : "相邻确定性端点，无中间缺口";
-    card.appendChild(el("div", "wc-why", gapText));
+    card.appendChild(el("span", "wc-why", gapText));
 
     card.addEventListener("click", () => callbacks.onSelectTransition(tr));
     list.appendChild(card);
@@ -660,7 +707,7 @@ export function renderRetestPanel(container, ctx, callbacks) {
     card.dataset.commitIndex = String(s.commit_index);
     card.dataset.autoTestable = String(s.engine_auto_testable);
 
-    const hdr = el("div", "wc-head");
+    const hdr = el("span", "wc-head");
     hdr.appendChild(el("span", `pill prio-pill-${s.priority}`, `#${s.rank} ${s.priority}`));
     hdr.appendChild(el("span", "mono-strong", `${s.commit_id} (index ${s.commit_index})`));
     hdr.appendChild(
@@ -675,7 +722,7 @@ export function renderRetestPanel(container, ctx, callbacks) {
     const guidanceZh = GUIDANCE_ZH[s.retest_guidance] || s.retest_guidance;
     card.appendChild(
       el(
-        "div",
+        "span",
         "wc-pair",
         `处理指引：${guidanceZh}（${s.retest_guidance}） · 已有有效观察=${s.active_observation_count}${
           s.related_span ? ` · 关联区间 [${s.related_span.lo}, ${s.related_span.hi}]` : ""
@@ -687,22 +734,15 @@ export function renderRetestPanel(container, ctx, callbacks) {
       )
     );
 
-    const reasonWrap = el("div", "reason-list");
+    const reasonWrap = el("span", "reason-list");
     for (const rc of s.reason_codes || []) {
       const zh = REASON_ZH[rc] ? `${REASON_ZH[rc]} ` : "";
-      reasonWrap.appendChild(el("div", "reason-item", `${zh}[${rc}]`));
+      reasonWrap.appendChild(el("span", "reason-item", `${zh}[${rc}]`));
     }
     card.appendChild(reasonWrap);
 
-    const det = document.createElement("details");
-    det.className = "raw-explain";
-    det.addEventListener("click", (e) => e.stopPropagation());
-    det.appendChild(el("summary", "", "原始引擎说明"));
-    det.appendChild(el("div", "mono-small", s.explanation));
-    card.appendChild(det);
-
     card.addEventListener("click", () => callbacks.onSelectSuggestion(s));
-    list.appendChild(card);
+    appendEvidence(list, card, s.explanation);
   }
   container.appendChild(list);
 }

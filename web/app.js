@@ -181,7 +181,8 @@ function setActiveTab(tabName) {
   for (const btn of el.tabButtons) {
     const active = btn.dataset.tab === tabName;
     btn.classList.toggle("is-active", active);
-    btn.setAttribute("aria-selected", active ? "true" : "false");
+    btn.setAttribute("aria-selected", String(active));
+    btn.tabIndex = active ? 0 : -1;
   }
   el.paneConflicts.classList.toggle("is-active", tabName === "conflicts");
   el.paneTransitions.classList.toggle("is-active", tabName === "transitions");
@@ -202,11 +203,12 @@ function scrollTimelineToCommit(commitIndex) {
     `.commit-node[data-commit-index="${commitIndex}"]`
   );
   if (node && typeof node.scrollIntoView === "function") {
+    node.focus({ preventScroll: true });
     node.scrollIntoView({ behavior: "instant", block: "nearest", inline: "center" });
   }
 }
 
-function renderWorkbench() {
+function renderWorkbench({ verificationOnly = false } = {}) {
   el.demoBanner.classList.toggle("visible", Boolean(state.activeFixtureId));
   renderEngineInfo();
 
@@ -228,11 +230,18 @@ function renderWorkbench() {
     highlightSpan: state.highlightSpan,
   };
 
+  renderOverviewCards(el.overviewGrid, ctx);
+  renderSealComparisonPanel(el.paneSeal, ctx);
+  // A manifest read can finish while a user is reading or navigating evidence.
+  // Preserve those DOM nodes, their focus and any open explanations.
+  if (verificationOnly) return;
+
   const callbacks = {
     onSelectCommit: (idx) => {
       clearHighlights();
       state.selectedCommitIndex = idx;
       renderWorkbench();
+      scrollTimelineToCommit(idx);
     },
     onSelectWitness: (key, w) => {
       state.activeWitnessKey = key;
@@ -250,6 +259,7 @@ function renderWorkbench() {
     onClearHighlight: () => {
       clearHighlights();
       renderWorkbench();
+      el.tabButtons.find((btn) => btn.dataset.tab === state.activeTab)?.focus();
     },
     onSelectTransition: (tr) => {
       state.activeWitnessKey = null;
@@ -275,13 +285,11 @@ function renderWorkbench() {
     },
   };
 
-  renderOverviewCards(el.overviewGrid, ctx);
   renderTimeline(el.timelineViewport, el.transitionsBar, ctx, callbacks);
   renderCommitInspector(el.commitInspector, ctx);
   renderConflictsPanel(el.paneConflicts, ctx, callbacks);
   renderTransitionsPanel(el.paneTransitions, ctx, callbacks);
   renderRetestPanel(el.paneRetest, ctx, callbacks);
-  renderSealComparisonPanel(el.paneSeal, ctx);
 }
 
 function invalidateVerifyState(reasonText) {
@@ -302,7 +310,7 @@ function invalidateVerifyState(reasonText) {
     ]);
   }
   updateControls();
-  renderWorkbench();
+  renderWorkbench({ verificationOnly: true });
 }
 
 function clearAllDerivedOutputs(reasonText) {
@@ -850,7 +858,6 @@ function handleExpectedShaInput() {
   const trimmed = el.inputExpectedSha.value.trim();
   state.anchorSource = trimmed.length === 0 ? "NONE" : "USER";
   invalidateVerifyState("Expected SHA-256 input changed; run Verify Seal to re-verify.");
-  renderEngineInfo();
 }
 
 function renderEnvelope(env, summaryRows) {
@@ -1034,7 +1041,7 @@ function runVerify() {
   }
   updateControls();
   setActiveTab("seal");
-  renderWorkbench();
+  renderWorkbench({ verificationOnly: true });
   const r = env.result || {};
   const l1 = r.integrity || {};
   const l2 = r.replay || {};
@@ -1098,6 +1105,22 @@ function jumpToCommitByQuery() {
 
 for (const btn of el.tabButtons) {
   btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
+  btn.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const tabs = el.tabButtons;
+    const index = tabs.indexOf(btn);
+    let next;
+    switch (event.key) {
+      case "ArrowLeft": next = (index + tabs.length - 1) % tabs.length; break;
+      case "ArrowRight": next = (index + 1) % tabs.length; break;
+      case "Home": next = 0; break;
+      case "End": next = tabs.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    setActiveTab(tabs[next].dataset.tab);
+    tabs[next].focus();
+  });
 }
 el.btnCommitJump.addEventListener("click", jumpToCommitByQuery);
 el.commitSearch.addEventListener("input", () => setSearchFeedback(""));

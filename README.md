@@ -8,10 +8,10 @@
 - **托管 CI（GitHub Actions）**：<https://github.com/WENwenZU/faulttrail/actions>
 - **在线演示工作台（GitHub Pages）**：<https://wenwenzu.github.io/faulttrail/>
 - **工作台录像**：[同一次提交出现相反结果，如何复核并撤回错误记录](https://raw.githubusercontent.com/WENwenZU/faulttrail/main/.github/demo/faulttrail-0.2.3-zh.mp4)（0.2.3，1 分 23 秒，MP4，中文合成旁白与图解） · [字幕](https://github.com/WENwenZU/faulttrail/blob/main/.github/demo/faulttrail-0.2.3-zh.srt)
-- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.5`）
+- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.6`）
 - **许可证**：Apache-2.0
 
-0.2.5 在一次读取中取得会话内容和原文件摘要。核验时，如果记录顺序变化使同一撤回编号指向不同提交，报告会在映射明确时列出两个提交。封存格式仍为 v1。详见 [更新记录](CHANGELOG.md)。
+0.2.6 改进了工作台的长序列导航。再次检查会话时可以直接看到选中的提交，窄屏上也能读完整的提交编号。判定规则与 v1 封存格式不变。详见[更新记录](CHANGELOG.md)。
 
 ---
 
@@ -181,7 +181,7 @@ let decoded = @seal.decode_manifest_bytes(encoded).unwrap()
 let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.digests.seal_sha256))
 ```
 
-> 运行 `moon add WENwenZU/faulttrail@0.2.5`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.5"`。
+> 运行 `moon add WENwenZU/faulttrail@0.2.6`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.6"`。
 
 ---
 
@@ -206,6 +206,8 @@ let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.dige
 - `retest` 和 `analyze` 中的 `auto=true`（JSON 为 `engine_auto_testable=true`）只表示该位置符合引擎的重试条件。追加前请检查 `next --json` 是否返回 `can_record=false`，并处理 `record` 的实际退出码。
 - 工作台还在加载引擎时也可选择会话。引擎就绪后会检查最后一次选择的文件。点击重置会取消待检查的输入。
 - 工作台只读取选取时的文件内容。修改本地会话或清单后，请重新选择该文件，即使路径相同也会重新读取。加载期间旧核验结果和下载会失效，当前文件名请看选择框旁的状态提示。
+- 用 Tab 进入提交序列或状态切换区间。每组只停一次，左右方向键移动焦点，Home 和 End 跳到首尾，按 Enter 或空格才选择。再次检查会话时，时间轴会让选中的提交保持可见。
+- 在冲突证据或复测建议下展开“原始引擎说明”可查看原文，不会改变选中的提交。加载外部清单或编辑预期摘要时，已展开的说明会保持打开。
 
 - 当引擎仍能给出候选位置时，`next --json` 保留 `need-observation` 和退出码 0。如果无法继续追加，它会返回 `can_record=false`，并将下列命中的限制标为 `true`。观察额度用尽对应 `observation_budget_exhausted`，事件达到 10,000 条对应 `event_limit_reached`，修订号达到 1,000,000,000 对应 `revision_limit_reached`。撤回会新增事件，也不会返还观察额度。
 - 未标出上述限制时，写入仍需通过 4 MiB 会话大小和文件状态检查。存在冲突时请先人工复核，即使某个位置仍符合尝试次数限制。

@@ -105,3 +105,67 @@ jobs:
             echo "::error::unexpected session or seal file outside web/fixtures/ found in candidate archive"
             exit 1
           fi
+
+  windows:
+    name: Windows portability
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      MOONBIT_INSTALL_VERSION: 1.0.0-rc3+59b6157b9
+      MOON_JOBS: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check default checkout line endings
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $files = git ls-files --eol -- '*.mbt' '*.mbti' 'moon.mod' '**/moon.pkg' 'README.md' 'scripts/*.mjs' 'web/*.js' 'web/*.html' 'web/*.css' 'web/fixtures/*'
+          if (!$files) { throw 'No source files found' }
+          $unexpected = $files | Where-Object { $_ -notmatch '^i/lf\s+w/lf\s' }
+          if ($unexpected) {
+            $unexpected
+            throw 'Expected LF in both the index and working tree'
+          }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.21.0"
+      - name: Install MoonBit RC3
+        run: |
+          $env:MOON_HOME = Join-Path $env:RUNNER_TEMP 'moonbit'
+          $installer = Join-Path $env:RUNNER_TEMP 'install-moonbit.ps1'
+          Invoke-WebRequest https://cli.moonbitlang.com/install/powershell.ps1 -OutFile $installer
+          & $installer
+          "MOON_HOME=$env:MOON_HOME" >> $env:GITHUB_ENV
+          (Join-Path $env:MOON_HOME 'bin') >> $env:GITHUB_PATH
+      - name: Check versions and update registry
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((node -v) -cne 'v24.21.0') { throw 'Expected Node.js 24.21.0' }
+          $version = (moonc -v).Split(' ')[0]
+          if ($version -cne "v$env:MOONBIT_INSTALL_VERSION") { throw "Unexpected compiler $version" }
+          moon version --all
+          moon update
+      - name: Check formatting and generated interfaces
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          moon fmt --check
+          moon info
+          git diff --exit-code
+          if (git ls-files --others --exclude-standard -- '*.mbti') { throw 'Untracked generated interfaces' }
+      - name: Check, build and test both targets
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($target in 'js', 'wasm') {
+            moon check --target $target --deny-warn -j 1
+            moon build --target $target -j 1
+            moon test --target $target -j 1
+          }
+      - name: Build release Wasm and run README examples
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node scripts/build_web.mjs
+          node scripts/readme_smoke.mjs

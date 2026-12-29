@@ -129,16 +129,16 @@
       <div class="panel">
         <div class="panel-header">
           <div class="tabs" role="tablist" aria-label="分析视图切换">
-            <button id="tab-conflicts" class="tab-btn is-active" type="button" role="tab" aria-selected="true" data-tab="conflicts">最小冲突证据</button>
-            <button id="tab-transitions" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="transitions">非单调区段</button>
-            <button id="tab-retest" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="retest">复测建议</button>
-            <button id="tab-seal" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="seal">封存前后对照</button>
+            <button id="tab-conflicts" aria-controls="pane-conflicts" class="tab-btn is-active" type="button" role="tab" aria-selected="true" data-tab="conflicts">最小冲突证据</button>
+            <button id="tab-transitions" aria-controls="pane-transitions" tabindex="-1" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="transitions">非单调区段</button>
+            <button id="tab-retest" aria-controls="pane-retest" tabindex="-1" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="retest">复测建议</button>
+            <button id="tab-seal" aria-controls="pane-seal" tabindex="-1" class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="seal">封存前后对照</button>
           </div>
         </div>
-        <div id="pane-conflicts" class="tab-pane is-active" role="tabpanel"></div>
-        <div id="pane-transitions" class="tab-pane" role="tabpanel"></div>
-        <div id="pane-retest" class="tab-pane" role="tabpanel"></div>
-        <div id="pane-seal" class="tab-pane" role="tabpanel"></div>
+        <div id="pane-conflicts" aria-labelledby="tab-conflicts" tabindex="0" class="tab-pane is-active" role="tabpanel"></div>
+        <div id="pane-transitions" aria-labelledby="tab-transitions" tabindex="0" class="tab-pane" role="tabpanel"></div>
+        <div id="pane-retest" aria-labelledby="tab-retest" tabindex="0" class="tab-pane" role="tabpanel"></div>
+        <div id="pane-seal" aria-labelledby="tab-seal" tabindex="0" class="tab-pane" role="tabpanel"></div>
       </div>
     </section>
 
