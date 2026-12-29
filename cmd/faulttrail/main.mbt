@@ -331,7 +331,21 @@ fn record_error_exit(error : @engine.RecordError) -> Int32 {
 }
 
 ///|
+/// One literal POSIX shell argument, including embedded apostrophes.
+fn quote_session_path(path : String) -> String {
+  "'" + path.replace_all(old="'", new="'\\''") + "'"
+}
+
+///|
 fn cmd_start(args : Array[String]) -> Int32 {
+  start_with_output(args, println)
+}
+
+///|
+fn start_with_output(
+  args : Array[String],
+  write_line : (String) -> Unit,
+) -> Int32 {
   let parsed = match
     parse_options(
       args,
@@ -444,21 +458,7 @@ fn cmd_start(args : Array[String]) -> Int32 {
         eprintln_stderr("error: \{error}")
         return EXIT_INPUT
       }
-      Ok(range) => {
-        let last = range.ids.length() - 1
-        println(
-          "imported: \{range.ids.length()} first-parent commits (\{short(range.from_id)}..\{short(range.to_id)})",
-        )
-        println("from: \{range.from_id} (position 0)")
-        println("to:   \{range.to_id} (position \{last})")
-        println(
-          "hint: faulttrail record --session \{session_path} --commit \{range.from_id} --probe passed",
-        )
-        println(
-          "hint: faulttrail record --session \{session_path} --commit \{range.to_id} --probe failed",
-        )
-        range.ids
-      }
+      Ok(range) => range.ids
     }
   } else {
     let path = match sequence_path {
@@ -500,11 +500,29 @@ fn cmd_start(args : Array[String]) -> Int32 {
     }
     Ok(revision) => revision
   }
-  println(
+  // A failed create may refer to an unrelated existing session.
+  if git_mode {
+    let last = ids.length() - 1
+    let path = quote_session_path(session_path)
+    write_line(
+      "imported: \{ids.length()} first-parent commits (\{short(ids[0])}..\{short(ids[last])})",
+    )
+    write_line("from: \{ids[0]} (position 0)")
+    write_line("to:   \{ids[last]} (position \{last})")
+    write_line(
+      "hint: faulttrail record --session \{path} --commit \{ids[0]} --probe passed",
+    )
+    write_line(
+      "hint: faulttrail record --session \{path} --commit \{ids[last]} --probe failed",
+    )
+  }
+  write_line(
     "started: \{sequence.length()} commits, attempt-limit \{attempt_limit}, limits \{max_observations}/\{max_steps}",
   )
-  println("session: \{session_path} (revision \{revision})")
-  println("next: run `faulttrail record` with an observed good and bad commit")
+  write_line("session: \{session_path} (revision \{revision})")
+  write_line(
+    "next: run `faulttrail record` with an observed good and bad commit",
+  )
   EXIT_OK
 }
 

@@ -256,6 +256,12 @@ test "missing, unknown and mutually exclusive CLI options are rejected with usag
 }
 
 ///|
+test "Git session paths are quoted as one POSIX shell argument" {
+  assert_eq(quote_session_path("demo run.session"), "'demo run.session'")
+  assert_eq(quote_session_path("a'b $c.session"), "'a'\\''b $c.session'")
+}
+
+///|
 test "start --repo --from --to imports an inclusive first-parent range matching documentation" {
   let dir = make_export_scratch("git_cli")
   let repo = "\{dir}/repo"
@@ -298,11 +304,28 @@ test "start --repo --from --to imports an inclusive first-parent range matching 
   )
   let c2 = run_git_in_dir(test_exec_file_sync, opts, ["rev-parse", "HEAD"]).message()
 
-  let session_path = "\{dir}/git.session"
-  let code = cmd_start([
+  let session_path = "\{dir}/demo run.session"
+  let args = [
     "--repo", repo, "--from", c0, "--to", c2, "--session", session_path,
-  ])
+  ]
+  let lines : Array[String] = []
+  let code = start_with_output(args, line => lines.push(line))
   assert_eq(code, EXIT_OK)
+  assert_true(
+    lines.contains(
+      "hint: faulttrail record --session '\{session_path}' --commit \{c0} --probe passed",
+    ),
+  )
+  assert_true(
+    lines.contains(
+      "hint: faulttrail record --session '\{session_path}' --commit \{c2} --probe failed",
+    ),
+  )
+  let retry : Array[String] = []
+  let before = file_sha256(session_path)
+  assert_eq(start_with_output(args, line => retry.push(line)), EXIT_INPUT)
+  assert_true(retry.is_empty())
+  assert_eq(file_sha256(session_path), before)
   let loaded = load(session_path).unwrap()
   let ids = loaded.session.sequence().ids()
   assert_eq(ids.length(), 3)
