@@ -140,6 +140,41 @@ test "all subcommands reject duplicate options before touching session files" {
 }
 
 ///|
+test "missing paths do not swallow another option or flag" {
+  assert_true(
+    parse_options(["--session", "--session"], ["session"], []) is Err(_),
+  )
+  assert_true(parse_options(["--out", "--json"], ["out"], ["json"]) is Err(_))
+  for help in ["-h", "--help"] {
+    assert_eq(
+      dispatch("export", ["--session", "missing", "--out", help]),
+      EXIT_USAGE,
+    )
+    assert_eq(
+      dispatch("seal", ["--session", "missing", "--out", help]),
+      EXIT_USAGE,
+    )
+  }
+  assert_eq(dispatch("next", ["--session", "--json"]), EXIT_USAGE)
+  assert_eq(
+    dispatch("start", ["--sequence", "missing", "--session", "--session"]),
+    EXIT_USAGE,
+  )
+  assert_eq(
+    dispatch("analyze", ["--session", "missing", "--out", "--json"]),
+    EXIT_USAGE,
+  )
+  let parsed = parse_options(
+    ["--session", "./--session", "--commit", "--retry", "--retry"],
+    ["session", "commit"],
+    ["retry"],
+  ).unwrap()
+  assert_eq(parsed.values.get("session"), Some("./--session"))
+  assert_eq(parsed.values.get("commit"), Some("--retry"))
+  assert_eq(parsed.flags.get("retry"), Some(true))
+}
+
+///|
 test "next --json emits valid single-line JSON and matches text exit codes across all outcomes" {
   let dir = make_export_scratch("next_json")
 

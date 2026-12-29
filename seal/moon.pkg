@@ -1,5 +1,6 @@
 import {
   "WENwenZU/faulttrail/engine",
+  "WENwenZU/faulttrail/internal/textsize",
   "WENwenZU/faulttrail/session",
   "WENwenZU/faulttrail/sessionfile",
   "WENwenZU/faulttrail/version",

@@ -28,6 +28,49 @@ test "a report carries the sequence, the evidence and the replay status" {
 }
 
 ///|
+test "export distinguishes a candidate from a writable next step at each limit" {
+  let seq = @version.Sequence::from_ids(["v0", "v1", "v2"]).unwrap()
+  let s = @session.Session::start(seq).unwrap()
+  let _ = s.observe(0, @engine.Passed).unwrap()
+  let _ = s.observe(2, @engine.Failed).unwrap()
+  let normal = render_report({
+    session: s,
+    revision: @sessionfile.MAX_REVISION - 1,
+  })
+  assert_true(normal.contains("next: v1 (position 1)"))
+  let blocked = render_report({
+    session: s,
+    revision: @sessionfile.MAX_REVISION,
+  })
+  assert_true(blocked.contains("Session revision limit reached."))
+  assert_false(blocked.contains("next: v1"))
+  for _ in 0..<((@sessionfile.MAX_EVENTS - 2) / 2) {
+    let obs = s.observe(0, @engine.Skipped).unwrap()
+    let _ = s.retract(obs.id).unwrap()
+  }
+  let full = render_report({
+    session: s,
+    revision: @sessionfile.MAX_EVENTS + 1,
+  })
+  assert_true(full.contains("Session event limit reached."))
+  assert_false(full.contains("Observation budget exhausted."))
+  assert_false(full.contains("next: v1"))
+  let limited = @session.Session::start(
+    seq,
+    limits=@engine.Limits::new(2, 1000000),
+  ).unwrap()
+  let _ = limited.observe(0, @engine.Passed).unwrap()
+  let _ = limited.observe(2, @engine.Failed).unwrap()
+  let both = render_report({
+    session: limited,
+    revision: @sessionfile.MAX_REVISION,
+  })
+  assert_true(both.contains("Observation budget exhausted."))
+  assert_true(both.contains("Session revision limit reached."))
+  assert_false(both.contains("next: v1"))
+}
+
+///|
 test "a report contains no filesystem path" {
   let text = render_report({ session: report_session(), revision: 1, })
   assert_true(!text.contains(".session"))

@@ -15,9 +15,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { throws } from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { createStaticServer } from "./serve_web.mjs";
-import { launchBrowser } from "./cdp_helper.mjs";
+import { findBrowserExecutable, launchBrowser } from "./cdp_helper.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -605,6 +606,8 @@ async function runPhase4A1StateRegression(distDir) {
       await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending && window.__FAULTTRAIL_UI_STATE__().manifestName === "broken.json", "A: broken.json loaded");
       assert(!document.getElementById("summary-grid").textContent.includes("VERIFIED"), "A: stale VERIFIED cleared from summary");
       assert(!document.getElementById("raw-output").textContent.includes('"status": "VERIFIED"'), "A: stale VERIFIED cleared from raw");
+      assert(document.getElementById("raw-output").textContent.includes("Loaded broken.json") &&
+        !document.getElementById("summary-grid").textContent.includes("Loading"), "A: completed read replaces the pending message");
       assert(document.getElementById("dl-verify-json").disabled === true, "A: dlVerify disabled after manifest replace");
       assert(window.__FAULTTRAIL_UI_STATE__().hasVerifyCache === false, "A: verify cache cleared");
       // Session unchanged -> analysis download still valid
@@ -765,6 +768,7 @@ async function runPhase4A1StateRegression(distDir) {
       pickFile("file-manifest", "too_big.json", over8M);
       await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending, "J: over-limit handled");
       assert(document.getElementById("dl-verify-json").disabled === true && !window.__FAULTTRAIL_UI_STATE__().hasVerifyCache, "J: over-limit cleared verify");
+      assert(document.getElementById("raw-output").textContent.includes("exceeded size limit"), "J: rejected read replaces the pending message");
 
       // Re-verify Case A, then simulate File.arrayBuffer rejection
       await loadFixture("case_a_located");
@@ -775,10 +779,14 @@ async function runPhase4A1StateRegression(distDir) {
       await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().manifestPending && document.getElementById("error-box").textContent.includes("READ_ERROR"), "J2: read error surfaced");
       rejectSet.delete("unreadable.json");
       assert(document.getElementById("dl-verify-json").disabled === true && !window.__FAULTTRAIL_UI_STATE__().hasVerifyCache, "J2: read error cleared verify");
+      assert(document.getElementById("summary-grid").textContent.includes("read failed"), "J2: failed read replaces the pending message");
       out.J_overlimit_and_read_failure = "PASS";
 
       // === K. Real download button Blob content verification ===
       await loadFixture("case_c_tampered");
+      assert(window.__FAULTTRAIL_UI_STATE__().manifestName === "case_a_located.seal.json" &&
+        document.getElementById("manifest-file-status").textContent.includes("case_a_located.seal.json"),
+        "K: case C identifies case A as its baseline");
       document.getElementById("btn-verify").click();
       lastDownload = null;
       document.getElementById("dl-verify-json").click();
@@ -872,8 +880,8 @@ async function runPhase4A1StateRegression(distDir) {
             entry.intercepted = true;
             let resOuter;
             const p = new Promise((r) => { resOuter = r; });
-            entry.release = () => {
-              const realP = baseFetch.call(window, url, opts);
+            entry.release = (response) => {
+              const realP = response ? Promise.resolve(response) : baseFetch.call(window, url, opts);
               entry.done = realP.then(() => {}, () => {});
               resOuter(realP);
             };
@@ -887,6 +895,30 @@ async function runPhase4A1StateRegression(distDir) {
       const resetClean = () => {
         document.getElementById("btn-reset").click();
       };
+
+      // A failed fixture must not keep the previous demo digest or discard a manual edit.
+      for (const edit of ["", "1".repeat(64)]) {
+        await loadFixture("case_b_conflict");
+        document.getElementById("btn-verify").click();
+        const h = fetchHook("case_a_located.seal.json");
+        document.getElementById("fixture-select").value = "case_c_tampered";
+        document.getElementById("btn-load-fixture").click();
+        await waitUntil(() => h.intercepted, "case C baseline pending");
+        assert(document.getElementById("manifest-file-status").textContent.includes("case_a_located.seal.json"),
+          "pending baseline has the real filename");
+        if (edit) setExpectedSha(edit);
+        h.release(new Response("", { status: 404 }));
+        await waitUntil(() => !window.__FAULTTRAIL_UI_STATE__().fixturePending, "case C baseline failed");
+        restoreFetch();
+        const failed = window.__FAULTTRAIL_UI_STATE__();
+        assert(document.getElementById("error-box").textContent.includes("FIXTURE_LOAD_ERROR") &&
+          !document.getElementById("fixture-desc").textContent.includes("正在加载"), "failed fixture is no longer loading");
+        assert(!failed.activeFixtureId && !failed.hasVerifyCache && !failed.sessionName && !failed.manifestName &&
+          document.getElementById("dl-verify-json").disabled, "failed fixture has no verification to download");
+        assert(failed.anchorSource === (edit ? "USER" : "NONE") &&
+          document.getElementById("input-expected-sha").value === edit, "only a manual digest survives a failed fixture");
+      }
+      out.fixture_failure_anchor_isolation = "PASS";
 
       const p4a2 = {
         rounds: 2,
@@ -1255,6 +1287,12 @@ async function runPhase4A1StateRegression(distDir) {
 }
 
 async function main() {
+  // Never let a broken override turn into a passing run on a different browser.
+  throws(() => findBrowserExecutable(path.join(__filename, "missing")), /FAULTTRAIL_BROWSER/);
+  throws(() => findBrowserExecutable(__dirname), /FAULTTRAIL_BROWSER/);
+  assert(findBrowserExecutable(process.execPath) === path.resolve(process.execPath),
+    "an explicit executable takes priority over browser discovery");
+  findBrowserExecutable();
   const distDir = path.join(repoRoot, "web", "dist");
   if (!fs.existsSync(path.join(distDir, "faulttrail.wasm"))) {
     throw new Error("web/dist/faulttrail.wasm not found. Run 'node scripts/build_web.mjs' first.");

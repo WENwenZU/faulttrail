@@ -261,9 +261,16 @@ fn read_bytes_bounded(
       "\{label} is \{size} bytes, above the application limit of \{max_bytes}",
     )
   }
-  Ok(@fs.read_file_to_bytes(path)) catch {
-    _ => Err("cannot read \{path}")
+  let bytes = @fs.read_file_to_bytes(path) catch {
+    _ => return Err("cannot read \{path}")
   }
+  // A save between stat and read may have changed the file size.
+  if bytes.length() > max_bytes {
+    return Err(
+      "\{label} is \{bytes.length()} bytes, above the application limit of \{max_bytes}",
+    )
+  }
+  Ok(bytes)
 }
 
 ///|
@@ -281,25 +288,29 @@ fn remove_quiet(path : String) -> Unit {
 ///|
 /// Load and validate a session file.
 pub fn load(path : String) -> Result[@sessionfile.SessionFile, String] {
-  if !exists(path) {
-    return Err("session file not found: \{path}")
-  }
-  let size = size_checked(stat_sync, path)
-  if size < 0 {
-    return Err("cannot read \{path}")
-  }
-  if size > @sessionfile.MAX_FILE_BYTES {
-    return Err(
-      "session file is \{size} bytes, above the application limit of \{@sessionfile.MAX_FILE_BYTES}",
-    )
-  }
-  match read_text(path) {
+  match load_snapshot(path) {
+    Ok((file, _)) => Ok(file)
     Err(error) => Err(error)
-    Ok(text) =>
-      match @sessionfile.decode(text) {
-        Ok(loaded) => Ok(loaded)
-        Err(error) => Err("session rejected: \{error.message()}")
-      }
+  }
+}
+
+///|
+/// Keep the exact bytes used for replay so sealing cannot mix two revisions.
+fn load_snapshot(
+  path : String,
+) -> Result[(@sessionfile.SessionFile, Bytes), String] {
+  let bytes = match
+    read_bytes_bounded(path, @sessionfile.MAX_FILE_BYTES, "session file") {
+    Err(error) => return Err(error)
+    Ok(bytes) => bytes
+  }
+  let text = match @seal.decode_utf8_strict(bytes) {
+    Err(detail) => return Err("session file is not valid UTF-8: \{detail}")
+    Ok(text) => text
+  }
+  match @sessionfile.decode(text) {
+    Ok(file) => Ok((file, bytes))
+    Err(error) => Err("session rejected: \{error.message()}")
   }
 }
 

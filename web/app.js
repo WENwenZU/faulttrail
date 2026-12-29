@@ -289,8 +289,9 @@ function invalidateVerifyState(reasonText) {
   state.verifyRes = null;
   state.lastVerifyJsonBytes = null;
   state.lastVerifyEpochKey = null;
+  // Keep the diagnostics in sync through both the start and end of a read.
+  // An intervening operation owns its own output.
   if (state.lastOperation === "verify") {
-    state.lastOperation = null;
     el.rawOutput.textContent =
       reasonText || "Verification invalidated; run Verify Seal for current inputs.";
     renderKvGrid(el.summaryGrid, [
@@ -336,6 +337,13 @@ function clearManifest() {
   state.manifestName = null;
 }
 
+function clearDemoAnchor() {
+  if (state.anchorSource !== "DEMO") return false;
+  el.inputExpectedSha.value = "";
+  state.anchorSource = "NONE";
+  return true;
+}
+
 function clearDemoContextOnLocalInput({ replaceSession }) {
   if (replaceSession && state.manifestSource === "DEMO") {
     clearManifest();
@@ -347,9 +355,7 @@ function clearDemoContextOnLocalInput({ replaceSession }) {
     el.fixtureSelect.value = "";
     el.fixtureDesc.textContent = "";
   }
-  if (state.anchorSource === "DEMO") {
-    el.inputExpectedSha.value = "";
-    state.anchorSource = "NONE";
+  if (clearDemoAnchor()) {
     el.fixtureDesc.textContent = "已清除样例的演示摘要。请按需提供外部核验摘要。";
   }
 }
@@ -465,6 +471,7 @@ function computeSessionViews() {
   }
 
   state.nextRes = bridge.next(state.sessionBytes);
+  const firstAnalysis = !state.analyzeRes?.ok;
   state.analyzeRes = bridge.analyze(state.sessionBytes);
   state.retestRes = bridge.retest(state.sessionBytes);
 
@@ -482,8 +489,9 @@ function computeSessionViews() {
   state.sessionSealManifest = curSeal.ok ? curSeal.result : null;
   state.eventModel = buildEventModel(state.sessionSealManifest, curSeal.error?.code);
 
-  // Choose an informative default selected commit
-  if (state.analyzeRes && state.analyzeRes.ok) {
+  // Only new inputs clear the analysis. Re-inspection must keep the selected
+  // commit and its highlighted observations together.
+  if (firstAnalysis && state.analyzeRes.ok) {
     const ana = state.analyzeRes.result;
     if (ana.conflicts && ana.conflicts.primary_witness) {
       state.selectedCommitIndex = ana.conflicts.primary_witness.failed.commit_index;
@@ -607,6 +615,9 @@ async function loadSelectedFixture() {
   if (!id) return;
   const fx = state.fixtures.find((f) => f.id === id);
   if (!fx) return;
+  // Case C replays a modified session against case A's original manifest.
+  const sessionName = fx.session_path.split("/").pop();
+  const manifestName = fx.seal_path?.split("/").pop();
 
   const myFixtureSeq = ++state.fixtureSeq;
   const mySessionSeq = ++state.sessionSeq;
@@ -625,14 +636,15 @@ async function loadSelectedFixture() {
   state.sessionBytes = null;
   state.sessionName = null;
   clearManifest();
+  clearDemoAnchor();
   state.activeFixtureId = null;
 
   clearError();
   clearAllDerivedOutputs(`Loading synthetic fixture ${fx.id}...`);
   el.fixtureDesc.textContent = `正在加载 ${fx.title}...`;
-  el.sessionFileStatus.textContent = `Loading ${fx.id}.session...`;
+  el.sessionFileStatus.textContent = `Loading ${sessionName}...`;
   el.manifestFileStatus.textContent = fx.seal_path
-    ? `Loading ${fx.id}.seal.json...`
+    ? `Loading ${manifestName}...`
     : "No seal manifest in fixture";
   updateControls();
 
@@ -662,13 +674,13 @@ async function loadSelectedFixture() {
     state.fixtureHasSeal = false;
     state.activeFixtureId = fx.id;
     state.sessionBytes = sBytes;
-    state.sessionName = `${fx.id}.session`;
+    state.sessionName = sessionName;
     el.sessionFileStatus.textContent = `${state.sessionName} (${sBytes.byteLength} bytes)`;
 
     if (mBytes) {
       state.manifestSource = "DEMO";
       state.manifestBytes = mBytes;
-      state.manifestName = `${fx.id}.seal.json`;
+      state.manifestName = manifestName;
       el.manifestFileStatus.textContent = `${state.manifestName} (${mBytes.byteLength} bytes)`;
     } else {
       clearManifest();
@@ -705,6 +717,7 @@ async function loadSelectedFixture() {
     state.sessionName = null;
     clearManifest();
     state.activeFixtureId = null;
+    el.fixtureDesc.textContent = "";
     el.sessionFileStatus.textContent = "No session loaded";
     el.manifestFileStatus.textContent = "No seal manifest loaded";
     clearAllDerivedOutputs("Fixture load failed; no partial state retained.");

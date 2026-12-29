@@ -103,6 +103,9 @@ fn usage_text() -> String {
     "  - Use --help after a command for this guide. Duplicate options are errors.\n",
   )
   out.write_string(
+    "  - Prefix a path matching a command option with ./ (for example ./--session).\n",
+  )
+  out.write_string(
     "  - --sequence accepts up to 10000 unique IDs, oldest first, one per line.\n",
   )
   out.write_string(
@@ -223,7 +226,23 @@ fn parse_options(
         Some(_) => return Err("duplicate option: --\{name}")
         None => ()
       }
-      values.set(name, args[i + 1])
+      let value = args[i + 1]
+      // A missing path must not turn the next option into an output filename.
+      // A commit identifier may literally be "--retry".
+      if name is ("session" | "sequence" | "repo" | "out" | "seal") {
+        let next = if value.has_prefix("--") {
+          value[2:].to_owned()
+        } else {
+          ""
+        }
+        if value == "-h" ||
+          next == "help" ||
+          contains(value_keys, next) ||
+          contains(flag_keys, next) {
+          return Err("option --\{name} needs a path before \{value}")
+        }
+      }
+      values.set(name, value)
       i = i + 2
     } else if contains(flag_keys, name) {
       match flags.get(name) {
@@ -889,25 +908,14 @@ fn cmd_seal(args : Array[String]) -> Int32 {
     }
     Ok(value) => value
   }
-  let file = match load(session_path) {
+  let (file, bytes) = match load_snapshot(session_path) {
     Err(error) => {
       eprintln_stderr("error: \{error}")
       return EXIT_INPUT
     }
-    Ok(file) => file
+    Ok(snapshot) => snapshot
   }
-  let raw_sha = match
-    read_bytes_bounded(
-      session_path,
-      @sessionfile.MAX_FILE_BYTES,
-      "session file",
-    ) {
-    Ok(bytes) => Some(@seal.sha256_bytes(bytes))
-    Err(error) => {
-      eprintln_stderr("error: \{error}")
-      return EXIT_INPUT
-    }
-  }
+  let raw_sha = Some(@seal.sha256_bytes(bytes))
   let manifest = match
     @seal.create_seal_from_session_file(file, raw_session_sha256=raw_sha) {
     Ok(m) => m

@@ -448,6 +448,17 @@ async function main() {
 
     // 07 & 10. case_e_non_monotone transitions [2,2],[4,4],[5,5] + unique 2 witnesses + recovery transition + retest linkage + Screenshot 2
     await loadFx("case_e_non_monotone");
+    const rechecked = await browser.evaluate(`(() => {
+      document.querySelector("#transitions-bar .tr-chip.tr-g2b").click();
+      const before = window.__FAULTTRAIL_UI_STATE__().selectedCommitIndex;
+      document.getElementById("btn-inspect").click();
+      const selected = document.querySelector(".commit-node.is-selected.is-highlighted")?.dataset.commitId;
+      const rows = Array.from(document.querySelectorAll("#commit-inspector .obs-row"), row => row.dataset.obsId);
+      return { before, selected, rows };
+    })()`);
+    assert(rechecked.before === 2 && rechecked.selected === "v2" && rechecked.rows.length === 2 &&
+      rechecked.rows.includes("1") && rechecked.rows.includes("2"),
+      "07: inspecting the same session keeps the selected transition and its two observations together");
     const st07 = await browser.evaluate(`(() => {
       const uniqueWitnesses = document.querySelectorAll("#pane-conflicts .witness-card").length;
       const primaryWitnesses = document.querySelectorAll('#pane-conflicts .witness-card[data-is-primary="true"]').length;

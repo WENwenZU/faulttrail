@@ -45,26 +45,34 @@ fn span_text(span : @engine.Span) -> String {
 }
 
 ///|
+/// The engine can still choose a candidate when the file cannot grow.
+/// Keep the interactive text and exported investigation report in sync.
+fn record_limit_reasons(file : @sessionfile.SessionFile) -> Array[String] {
+  let reasons : Array[String] = []
+  if file.session.observations().length() >=
+    file.session.limits().max_observations {
+    reasons.push("Observation budget exhausted")
+  }
+  if file.session.events().length() >= @sessionfile.MAX_EVENTS {
+    reasons.push("Session event limit reached")
+  }
+  if file.revision >= @sessionfile.MAX_REVISION {
+    reasons.push("Session revision limit reached")
+  }
+  reasons
+}
+
+///|
 /// Print the actionable part of an outcome.
 fn print_outcome(
   outcome : @engine.Outcome,
   file : @sessionfile.SessionFile,
 ) -> Unit {
-  let session = file.session
   match outcome {
     @engine.NeedObservation(advice) => {
-      let reasons : Array[String] = []
-      if session.observations().length() >= session.limits().max_observations {
-        reasons.push("observation budget exhausted")
-      }
-      if session.events().length() >= @sessionfile.MAX_EVENTS {
-        reasons.push("session event limit reached")
-      }
-      if file.revision >= @sessionfile.MAX_REVISION {
-        reasons.push("session revision limit reached")
-      }
+      let reasons = record_limit_reasons(file)
       if !reasons.is_empty() {
-        let reason = reasons.join(", ")
+        let reason = reasons.join(", ").to_lower()
         println(
           "\{reason}: cannot record another observation. Retractions do not restore capacity.",
         )

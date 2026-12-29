@@ -215,7 +215,11 @@ pub fn seal_json(session_bytes : Bytes) -> String {
           err_envelope(
             "seal",
             EXIT_INPUT,
-            "MANIFEST_TOO_LARGE",
+            if e is TooLarge(_, _) {
+              "MANIFEST_TOO_LARGE"
+            } else {
+              "SEAL_ERROR"
+            },
             "seal",
             e.message(),
           )
@@ -417,7 +421,11 @@ pub fn export_seal_manifest_raw(session_bytes : Bytes) -> RawExportResult {
             error_envelope: err_envelope(
               "export_seal_manifest",
               EXIT_INPUT,
-              "MANIFEST_TOO_LARGE",
+              if e is TooLarge(_, _) {
+                "MANIFEST_TOO_LARGE"
+              } else {
+                "SEAL_ERROR"
+              },
               "seal",
               e.message(),
             ),

@@ -8,10 +8,10 @@
 - **托管 CI（GitHub Actions）**：<https://github.com/WENwenZU/faulttrail/actions>
 - **在线演示工作台（GitHub Pages）**：<https://wenwenzu.github.io/faulttrail/>
 - **工作台录像**：[同一次提交出现相反结果，如何复核并撤回错误记录](https://raw.githubusercontent.com/WENwenZU/faulttrail/main/.github/demo/faulttrail-0.2.3-zh.mp4)（0.2.3，1 分 23 秒，MP4，中文合成旁白与图解） · [字幕](https://github.com/WENwenZU/faulttrail/blob/main/.github/demo/faulttrail-0.2.3-zh.srt)
-- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.4`）
+- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.5`）
 - **许可证**：Apache-2.0
 
-0.2.4 统一拒绝重复命令行选项，改进复测与事件上限提示，并在工作台重新初始化时清除旧摘要和样例。封存格式仍为 v1。详见 [更新记录](CHANGELOG.md)。
+0.2.5 在一次读取中取得会话内容和原文件摘要。核验时，如果记录顺序变化使同一撤回编号指向不同提交，报告会在映射明确时列出两个提交。封存格式仍为 v1。详见 [更新记录](CHANGELOG.md)。
 
 ---
 
@@ -181,7 +181,7 @@ let decoded = @seal.decode_manifest_bytes(encoded).unwrap()
 let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.digests.seal_sha256))
 ```
 
-> 运行 `moon add WENwenZU/faulttrail@0.2.4`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.4"`。
+> 运行 `moon add WENwenZU/faulttrail@0.2.5`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.5"`。
 
 ---
 
@@ -201,6 +201,8 @@ let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.dige
 
 ## 读取结果与切换会话
 
+- 文件路径与当前子命令的选项同名时，请显式写出相对路径，例如 `./--session` 和 `./--json`。路径缺失时，CLI 遇到该命令的选项或帮助标志会返回退出码 2。提交标识仍可使用这些字面值。
+- 当候选位置可计算，但观察、事件或修订号已达上限时，`export` 和 `next` 的文本输出会标注 `candidate only`，列出无法继续写入的原因。
 - `retest` 和 `analyze` 中的 `auto=true`（JSON 为 `engine_auto_testable=true`）只表示该位置符合引擎的重试条件。追加前请检查 `next --json` 是否返回 `can_record=false`，并处理 `record` 的实际退出码。
 - 工作台还在加载引擎时也可选择会话。引擎就绪后会检查最后一次选择的文件。点击重置会取消待检查的输入。
 
@@ -208,12 +210,14 @@ let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.dige
 - 未标出上述限制时，写入仍需通过 4 MiB 会话大小和文件状态检查。存在冲突时请先人工复核，即使某个位置仍符合尝试次数限制。
 - Markdown 分析报告与 JSON 一样列出观察预算、步数预算的耗尽状态和 `suggestions_truncated`。默认最多显示 32 条建议，第 33 条触发截断提示。
 - CLI 和工作台按最终 UTF-8 清单字节数（含末尾换行）检查 8 MiB 上限。超限时不导出清单，工作台的观察记录预览会提示原因，仍可下载原始有效会话。读取 v1 清单时还会核对 `sequence.fnv1a64_digest` 与提交序列是否一致。
+- 库调用方如需保存清单，请用 `encode_manifest_checked`。它会按 v1 文件规则回读本次导出的文本。内存会话可独立重放，例如超过 10,000 条事件后仍可核对内存证据，但无法导出为 v1 文件。
 - 单独更换核验清单会清除演示摘要，保留当前会话来源和手动输入的摘要。页面显示“合成演示样例”时，参与核验的会话仍来自内置样例。
 - 核验时，重排伴随增删可能改变同一编号指向的观察。重复事件可能有多种配对方式，请对照事件顺序和撤回对象。导入本地会话会清除演示清单和演示摘要，保留手动选择的清单与手动填写的摘要。
+- 如果日志仅重排，或一侧事件能按原顺序全部匹配另一侧，同一撤回编号可能改指另一提交。两侧的目标提交都没有重复观察时，核验会额外给出 `RETRACTION_CHANGED`，字段为 `target_commit`。例如在开头插入 c 的观察后，撤回 #0 可能从撤回 a 的观察变为撤回 c 的观察。
 
 ## 测试与工程复现方法
 
-构建与测试使用 MoonBit RC3（`moonc v1.0.0-rc3+59b6157b9`）、Node.js（推荐 `24.21.0`，>= 22）和 Chrome 或 Edge（可通过 `FAULTTRAIL_BROWSER` 指定路径）。无需 `npm install`。
+构建与测试使用 MoonBit RC3（`moonc v1.0.0-rc3+59b6157b9`）、Node.js（推荐 `24.21.0`，>= 22）和 Chrome 或 Edge。无需 `npm install`。可用 `FAULTTRAIL_BROWSER` 指定浏览器可执行文件。指定路径无效时回归脚本会报错，留空时才自动查找浏览器。
 
 ```bash
 # 1. 工具链、格式、接口快照与双后端严格检查

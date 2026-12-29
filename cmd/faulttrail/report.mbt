@@ -115,15 +115,21 @@ fn render_report(file : @sessionfile.SessionFile) -> String {
       out.write_string(
         "located: \{md_escape(found.commit_id)} (position \{found.index})\n\n",
       )
-    @engine.NeedObservation(_) if records.length() >=
-      session.limits().max_observations =>
+    @engine.NeedObservation(advice) => {
+      let reasons = record_limit_reasons(file)
+      let label = if !reasons.is_empty() {
+        let warning = reasons.join(". ")
+        out.write_string(
+          "\{warning}. Cannot record another observation. Retractions do not restore capacity.\n\n",
+        )
+        "candidate only"
+      } else {
+        "next"
+      }
       out.write_string(
-        "Observation budget exhausted. Cannot record another observation. Retractions do not restore capacity.\n\n",
+        "\{label}: \{md_escape(advice.commit_id)} (position \{advice.index})\n\n",
       )
-    @engine.NeedObservation(advice) =>
-      out.write_string(
-        "next: \{md_escape(advice.commit_id)} (position \{advice.index})\n\n",
-      )
+    }
     _ => ()
   }
   match outcome {

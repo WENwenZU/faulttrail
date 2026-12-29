@@ -86,9 +86,58 @@ pub(all) struct VerifyReport {
 }
 
 ///|
+/// A public manifest may have been built or edited in memory. Check the
+/// version tags and redundant event bindings before projecting them away.
+fn check_replay_fields(m : SealManifest) -> Result[SealManifest, ManifestError] {
+  if m.format != SEAL_FORMAT {
+    return Err(UnsupportedFormat(m.format))
+  }
+  if m.format_version != SEAL_FORMAT_VERSION {
+    return Err(UnsupportedFormatVersion(m.format_version))
+  }
+  if m.canonical_version != CANONICAL_VERSION {
+    return Err(UnsupportedCanonicalVersion(m.canonical_version))
+  }
+  if m.digest_algorithm != DIGEST_ALGORITHM {
+    return Err(UnsupportedAlgorithm(m.digest_algorithm))
+  }
+  if m.session_format_version != @sessionfile.FORMAT_VERSION {
+    return Err(UnsupportedFormatVersion(m.session_format_version))
+  }
+  if m.rules.semantic_version != @session.SEMANTIC_VERSION {
+    return Err(UnsupportedSemanticVersion(m.rules.semantic_version))
+  }
+  for i, event in m.events {
+    match event {
+      SealedRecorded(seq~, ..) | SealedRetracted(seq~, ..) if seq != i =>
+        return Err(
+          InvalidEventReference(i, "seq \{seq} does not match position \{i}"),
+        )
+      SealedRecorded(index~, commit_id~, ..) if m.commits.get(index) !=
+        Some(commit_id) =>
+        return Err(
+          InvalidEventReference(i, "commit does not match sequence[\{index}]"),
+        )
+      _ => ()
+    }
+  }
+  Ok(m)
+}
+
+///|
 /// Re-execute the baseline investigation stored inside `manifest` using the
 /// real `version`, `engine` and `session` packages.
 pub fn replay_manifest_baseline(
+  manifest : SealManifest,
+) -> Result[@session.Session, String] {
+  match check_replay_fields(manifest) {
+    Ok(m) => replay_checked_baseline(m)
+    Err(e) => Err(e.message())
+  }
+}
+
+///|
+fn replay_checked_baseline(
   manifest : SealManifest,
 ) -> Result[@session.Session, String] {
   let seq = match
@@ -174,6 +223,15 @@ pub fn verify_session(
   manifest : SealManifest,
   current : @session.Session,
   expected_sha256~ : String? = None,
+) -> VerifyReport {
+  verify_inputs(check_replay_fields(manifest), Ok(current), expected_sha256)
+}
+
+///|
+fn verify_checked_session(
+  manifest : SealManifest,
+  current : @session.Session,
+  expected_sha256 : String?,
 ) -> VerifyReport {
   let diffs : Array[DiffEntry] = []
   let truncated = Ref(false)
@@ -284,7 +342,7 @@ pub fn verify_session(
 
   // Layer 2: Baseline replay via real engine
   let baseline_replayed_outcome : SealedOutcome? = match
-    replay_manifest_baseline(manifest) {
+    replay_checked_baseline(manifest) {
     Ok(replayed_session) => Some(sealed_outcome_from_session(replayed_session))
     Err(detail) => {
       push_diff(
@@ -445,12 +503,22 @@ pub fn verify_raw(
   session_text : String,
   expected_sha256~ : String? = None,
 ) -> VerifyReport {
-  let manifest_res = decode_manifest_bytes(manifest_bytes)
-  let session_res = @sessionfile.decode(session_text)
+  verify_inputs(
+    decode_manifest_bytes(manifest_bytes),
+    @sessionfile.decode(session_text).map(file => file.session),
+    expected_sha256,
+  )
+}
 
+///|
+fn verify_inputs(
+  manifest_res : Result[SealManifest, ManifestError],
+  session_res : Result[@session.Session, @sessionfile.FileError],
+  expected_sha256 : String?,
+) -> VerifyReport {
   match (manifest_res, session_res) {
-    (Ok(manifest), Ok(file)) =>
-      verify_session(manifest, file.session, expected_sha256~)
+    (Ok(manifest), Ok(session)) =>
+      verify_checked_session(manifest, session, expected_sha256)
     (Err(merr), _) => {
       let kind = match merr {
         UnsupportedFormatVersion(_)
@@ -468,7 +536,7 @@ pub fn verify_raw(
         make_diff(kind, "manifest", merr.message()),
       ]
       let (session_valid, cur_outcome) = match session_res {
-        Ok(f) => (true, Some(sealed_outcome_from_session(f.session)))
+        Ok(s) => (true, Some(sealed_outcome_from_session(s)))
         Err(serr) => {
           diffs.push(make_diff(SessionInvalid, "session", serr.message()))
           (false, None)
@@ -527,7 +595,7 @@ pub fn verify_raw(
             Mismatch
           }
       }
-      let baseline_replayed = match replay_manifest_baseline(manifest) {
+      let baseline_replayed = match replay_checked_baseline(manifest) {
         Ok(s) => Some(sealed_outcome_from_session(s))
         Err(_) => None
       }

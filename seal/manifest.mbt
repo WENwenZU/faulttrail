@@ -401,17 +401,14 @@ pub fn encode_manifest_bytes(manifest : SealManifest) -> Bytes {
 }
 
 ///|
-/// Encode a v1 artifact for CLI or browser export, including its final LF.
+/// Check that the v1 reader accepts this exact export, including the final LF.
+/// In-memory sessions may exceed the file format's limits. This check tests
+/// readability only. Evidence consistency is checked separately by verify.
 pub fn encode_manifest_checked(
   manifest : SealManifest,
 ) -> Result[String, ManifestError] {
   let text = encode_manifest(manifest)
-  let size = utf8_bytes(text).length()
-  if size > MAX_MANIFEST_BYTES {
-    Err(TooLarge(size, MAX_MANIFEST_BYTES))
-  } else {
-    Ok(text)
-  }
+  decode_manifest(text).map(_ => text)
 }
 
 // ---------------------------------------------------------------------------

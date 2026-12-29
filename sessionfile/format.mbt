@@ -265,8 +265,8 @@ fn line_at(
 /// Parse and validate a session file. Every check is applied before the session
 /// is returned; a rejected file never yields a partially loaded session.
 pub fn decode(text : String) -> Result[SessionFile, FileError] {
-  if text.length() > MAX_FILE_BYTES {
-    return Err(TooLarge(text.length(), MAX_FILE_BYTES))
+  if @textsize.oversized_utf8(text, MAX_FILE_BYTES) is Some(size) {
+    return Err(TooLarge(size, MAX_FILE_BYTES))
   }
   let lines = clean_lines(text)
   if lines.length() > MAX_LINES {

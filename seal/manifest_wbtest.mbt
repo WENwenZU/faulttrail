@@ -2,6 +2,71 @@
 /// non-empty note rejection, special IDs, and corrupted manifest rejection (Case I & K).
 
 ///|
+test "text and bytes enforce the same UTF-8 ceiling on budget details" {
+  let s = @session.Session::start(
+    @version.Sequence::from_ids(["a", "b"]).unwrap(),
+    limits=@engine.Limits::new(10, 1),
+  ).unwrap()
+  let m = create_seal(s).unwrap()
+  let budget = m.outcome.budget.unwrap()
+  let encoded = encode_manifest(m)
+  let space = MAX_MANIFEST_BYTES - encoded.length() + budget.detail.length()
+  let detail = "测😀".repeat(space / 7) + "a".repeat(space % 7)
+  let text = encoded.replace(old=budget.detail, new=detail)
+  assert_true(decode_manifest(text) is Ok(_))
+  let over = text + " "
+  assert_true(decode_manifest_bytes(utf8_bytes(over)) is Err(TooLarge(_, _)))
+  guard decode_manifest(over) is Err(TooLarge(size, bound)) else {
+    fail("the same manifest as text must exceed the byte ceiling")
+  }
+  assert_eq((size, bound), (MAX_MANIFEST_BYTES + 1, MAX_MANIFEST_BYTES))
+}
+
+///|
+test "checked exports stay within v1 file limits even for in-memory sessions" {
+  let seq = @version.Sequence::from_ids(["a", "b"]).unwrap()
+  let at = @session.Session::start(
+    seq,
+    limits=@engine.Limits::new(100000, 100000000),
+    attempt_limit=1000,
+  ).unwrap()
+  for _ in 0..<5000 {
+    let obs = at.observe(0, @engine.Passed).unwrap()
+    at.retract(obs.id).unwrap()
+  }
+  let valid = create_seal(at).unwrap()
+  assert_eq(
+    decode_manifest(encode_manifest_checked(valid).unwrap()).unwrap(),
+    valid,
+  )
+  ignore(at.observe(1, @engine.Failed).unwrap())
+  let over = create_seal(at).unwrap()
+  assert_eq(verify_session(over, at).status, Verified)
+  assert_true(decode_manifest(encode_manifest(over)) is Err(InvalidNumber(_)))
+  assert_true(encode_manifest_checked(over) is Err(InvalidNumber(_)))
+  for (a, o, p) in [(1001, 1, 1), (1, 100001, 1), (1, 1, 100000001)] {
+    let s = @session.Session::start(
+      seq,
+      limits=@engine.Limits::new(o, p),
+      attempt_limit=a,
+    ).unwrap()
+    let m = create_seal(s).unwrap()
+    assert_true(encode_manifest_checked(m) is Err(InvalidNumber(_)))
+  }
+  let many = @version.Sequence::from_ids(
+    Array::makei(10001, i => "v\{i}"),
+    max_commits=10001,
+  ).unwrap()
+  let long = create_seal(@session.Session::start(many).unwrap()).unwrap()
+  assert_true(encode_manifest_checked(long) is Err(InvalidSequence(_)))
+  let bad = create_seal(
+    @session.Session::start(seq).unwrap(),
+    raw_session_sha256=Some("invalid"),
+  ).unwrap()
+  assert_true(encode_manifest_checked(bad) is Err(InvalidDigestFormat(_, _)))
+}
+
+///|
 test "canonical seal round-trips cleanly across all six Outcome types" {
   let seq = @version.Sequence::from_ids(["v0", "v1", "v2", "v3"]).unwrap()
 

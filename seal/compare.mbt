@@ -623,6 +623,85 @@ fn is_business_permutation(
 }
 
 ///|
+/// A numeric target can stay unchanged while a preceding insertion, removal
+/// or reorder changes what it revokes. Only pair unambiguous histories.
+fn retraction_targets(
+  events : Array[SealedEvent],
+  repeated : Map[String, Unit],
+) -> Map[Int32, (Int32, Int32, String)] {
+  let targets = Map([])
+  let records = []
+  let seen = Map([])
+  for ev in events {
+    match ev {
+      SealedRecorded(id~, index~, commit_id~, ..) => {
+        if id != records.length() {
+          return Map([])
+        }
+        if seen.contains(commit_id) {
+          repeated[commit_id] = ()
+        }
+        seen[commit_id] = ()
+        records.push((index, commit_id))
+      }
+      SealedRetracted(seq~, target_id~) => {
+        guard !targets.contains(target_id) &&
+          records.get(target_id) is Some((index, commit_id)) else {
+          return Map([])
+        }
+        targets[target_id] = (seq, index, commit_id)
+      }
+    }
+  }
+  targets
+}
+
+///|
+/// Called only after proving a permutation or complete in-order embedding.
+/// Inspect the full logs, including an otherwise identical retraction suffix.
+fn compare_retained_retractions(
+  baseline : Array[SealedEvent],
+  current : Array[SealedEvent],
+  diffs : Array[DiffEntry],
+  truncated : Ref[Bool],
+) -> Unit {
+  if !baseline.any(e => e is SealedRetracted(..)) ||
+    !current.any(e => e is SealedRetracted(..)) {
+    return
+  }
+  let repeated = Map([])
+  let before = retraction_targets(baseline, repeated)
+  let now = retraction_targets(current, repeated)
+  for id, (bpos, bi, bc) in before {
+    if now.get(id) is Some((cpos, ci, cc)) &&
+      bc != cc &&
+      !repeated.contains(bc) &&
+      !repeated.contains(cc) {
+      push_diff(
+        diffs,
+        make_diff(
+          RetractionChanged,
+          "events",
+          "retraction of #\{id} at events \{bpos} and \{cpos} now revokes \{cc} instead of \{bc}",
+          baseline_event_pos=Some(bpos),
+          current_event_pos=Some(cpos),
+          baseline_obs_id=Some(id),
+          current_obs_id=Some(id),
+          baseline_commit=Some(bc),
+          baseline_commit_index=Some(bi),
+          current_commit=Some(cc),
+          current_commit_index=Some(ci),
+          field=Some("target_commit"),
+          old_value=Some(bc),
+          new_value=Some(cc),
+        ),
+        truncated,
+      )
+    }
+  }
+}
+
+///|
 fn compare_events(
   baseline : Array[SealedEvent],
   current : Array[SealedEvent],
@@ -734,6 +813,7 @@ fn compare_events(
           }
         }
       }
+      compare_retained_retractions(baseline, current, diffs, truncated)
       return
     }
     for i = p; i <= b_end; i = i + 1 {
@@ -783,6 +863,7 @@ fn compare_events(
         emit_event_removed(baseline[p + i], diffs, truncated)
       }
     }
+    compare_retained_retractions(baseline, current, diffs, truncated)
     return
   }
   let used_cur : Array[Bool] = Array::make(cw, false)

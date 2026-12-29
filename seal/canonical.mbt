@@ -423,8 +423,8 @@ fn JParser::parse_object(
 
 ///|
 fn parse_json_strict(text : String) -> Result[JVal, JsonParseErr] {
-  if text.length() > MAX_MANIFEST_BYTES {
-    return Err(TooLarge(text.length(), MAX_MANIFEST_BYTES))
+  if @textsize.oversized_utf8(text, MAX_MANIFEST_BYTES) is Some(size) {
+    return Err(TooLarge(size, MAX_MANIFEST_BYTES))
   }
   // Reject UTF-8 BOM (U+FEFF)
   match text.get_char(0) {

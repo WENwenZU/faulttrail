@@ -50,6 +50,19 @@ fn build_text(
 }
 
 ///|
+test "the session byte ceiling precedes field validation for multibyte text" {
+  let limit = @sessionfile.MAX_FILE_BYTES
+  // Each pair is seven UTF-8 bytes and three UTF-16 code units.
+  let at_limit = "测😀".repeat(limit / 7) + "a".repeat(limit % 7)
+  assert_true(@sessionfile.decode(at_limit) is Err(@sessionfile.BadHeader(_)))
+  guard @sessionfile.decode(at_limit + "x")
+    is Err(@sessionfile.TooLarge(size, bound)) else {
+    fail("expected the session byte limit before header validation")
+  }
+  assert_eq((size, bound), (limit + 1, limit))
+}
+
+///|
 test "a saved session round-trips with its revision, events and outcome" {
   let session = sample()
   let text = @sessionfile.encode(session, 3)

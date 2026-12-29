@@ -7,9 +7,24 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
-export function findBrowserExecutable() {
-  const envPath = process.env.FAULTTRAIL_BROWSER;
-  if (envPath && fs.existsSync(envPath)) return envPath;
+function isExecutableFile(file) {
+  try {
+    if (!fs.statSync(file).isFile()) return false;
+    fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function findBrowserExecutable(envPath = process.env.FAULTTRAIL_BROWSER) {
+  if (envPath) {
+    const file = path.resolve(envPath);
+    if (!isExecutableFile(file)) {
+      throw new Error("FAULTTRAIL_BROWSER must point to an executable browser file.");
+    }
+    return file;
+  }
 
   const candidates =
     process.platform === "win32"
@@ -32,7 +47,7 @@ export function findBrowserExecutable() {
         ];
 
   for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
+    if (isExecutableFile(p)) return p;
   }
   throw new Error(
     "No Chromium/Chrome/Edge executable found. Set FAULTTRAIL_BROWSER to override."
@@ -64,6 +79,10 @@ export async function launchBrowser() {
       reject(new Error(`Timed out waiting for DevTools URL. stderr:\n${stderrBuf}`));
     }, 15000);
 
+    proc.once("error", (err) => {
+      clearTimeout(timer);
+      reject(new Error(`Browser launch failed (${err.code || "unknown error"}).`));
+    });
     proc.stderr.on("data", (chunk) => {
       stderrBuf += chunk.toString("utf8");
       const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
