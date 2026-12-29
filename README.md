@@ -205,6 +205,7 @@ let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.dige
 - 当候选位置可计算，但观察、事件或修订号已达上限时，`export` 和 `next` 的文本输出会标注 `candidate only`，列出无法继续写入的原因。
 - `retest` 和 `analyze` 中的 `auto=true`（JSON 为 `engine_auto_testable=true`）只表示该位置符合引擎的重试条件。追加前请检查 `next --json` 是否返回 `can_record=false`，并处理 `record` 的实际退出码。
 - 工作台还在加载引擎时也可选择会话。引擎就绪后会检查最后一次选择的文件。点击重置会取消待检查的输入。
+- 工作台只读取选取时的文件内容。修改本地会话或清单后，请重新选择该文件，即使路径相同也会重新读取。加载期间旧核验结果和下载会失效，当前文件名请看选择框旁的状态提示。
 
 - 当引擎仍能给出候选位置时，`next --json` 保留 `need-observation` 和退出码 0。如果无法继续追加，它会返回 `can_record=false`，并将下列命中的限制标为 `true`。观察额度用尽对应 `observation_budget_exhausted`，事件达到 10,000 条对应 `event_limit_reached`，修订号达到 1,000,000,000 对应 `revision_limit_reached`。撤回会新增事件，也不会返还观察额度。
 - 未标出上述限制时，写入仍需通过 4 MiB 会话大小和文件状态检查。存在冲突时请先人工复核，即使某个位置仍符合尝试次数限制。

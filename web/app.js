@@ -726,8 +726,16 @@ async function loadSelectedFixture() {
   }
 }
 
+function takeSelectedFile(input) {
+  const file = input.files?.[0];
+  // Keep the File for this read, but let the picker fire change again for
+  // the same path, even after a failed read or while this read is pending.
+  if (file) input.value = "";
+  return file;
+}
+
 async function handleSessionFileChange(evt) {
-  const file = evt.target.files && evt.target.files[0];
+  const file = takeSelectedFile(evt.target);
   if (!file) return;
 
   cancelPendingFixture();
@@ -783,7 +791,7 @@ async function handleSessionFileChange(evt) {
 }
 
 async function handleManifestFileChange(evt) {
-  const file = evt.target.files && evt.target.files[0];
+  const file = takeSelectedFile(evt.target);
   if (!file) return;
 
   cancelPendingFixture();

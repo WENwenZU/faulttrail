@@ -694,6 +694,46 @@ async function main() {
     await click("btn-run-all");
     const user = await uiState();
     assert(user.manifestSource === "USER" && user.verifyFresh && user.anchorSource === "NONE", "W7: same-name user manifest retained");
+
+    // Use the native file input. Dispatching change ourselves would hide a
+    // browser suppressing it when the user chooses the same path twice.
+    const pickDisk = async (slot, fixture) => {
+      const name = slot === "session" ? "repeat.session" : "repeat.seal.json";
+      const file = path.join(tmpDir, name);
+      fs.writeFileSync(file, fixtureBytes(fixture));
+      const { root } = await browser.send("DOM.getDocument");
+      const { nodeId } = await browser.send("DOM.querySelector", {
+        nodeId: root.nodeId, selector: "#file-" + slot,
+      });
+      await browser.send("DOM.setFileInputFiles", { nodeId, files: [file] });
+      await browser.waitForCondition(`!window.__FAULTTRAIL_UI_STATE__().${slot}Pending`);
+      const state = await uiState();
+      assert(!state.hasVerifyCache && !state.verifyFresh &&
+        await browser.evaluate('document.getElementById("dl-verify-json").disabled'),
+        "29: selecting " + slot + " invalidates the previous verification");
+      assert(state[slot + "Name"] === name && await browser.evaluate(
+        `document.getElementById("${slot}-file-status").textContent.includes("${name}")`),
+        "29: loaded " + slot + " remains identifiable");
+    };
+    await pickDisk("session", "case_a_located.session");
+    await pickDisk("manifest", "case_a_located.seal.json");
+    assert((await runVerifyWithAnchor(CASE_A_ANCHOR)).env.result.status === "VERIFIED", "29: baseline");
+    await pickDisk("session", "case_c_tampered.session");
+    const newSession = (await runVerifyWithAnchor(null)).env;
+    assert(newSession.exit_code === 7 && newSession.result.status === "CHANGED_OR_MISMATCH" &&
+      newSession.result.integrity.expected_anchor === "MATCH", "29: read changed session at same path");
+    await pickDisk("session", "case_a_located.session");
+    assert((await runVerifyWithAnchor(null)).env.result.status === "VERIFIED", "29: restored session");
+    await pickDisk("manifest", "case_b_conflict.seal.json");
+    const newManifest = (await runVerifyWithAnchor(null)).env;
+    assert(newManifest.exit_code === 7 && newManifest.result.status === "CHANGED_OR_MISMATCH" &&
+      newManifest.result.integrity.expected_anchor === "MISMATCH", "29: read changed manifest at same path");
+    await pickDisk("manifest", "case_a_located.seal.json");
+    const restored = await uiState();
+    assert(restored.anchorSource === "USER" && restored.manifestSource === "USER" &&
+      (await runVerifyWithAnchor(null)).env.result.status === "VERIFIED", "29: restored manifest and manual anchor");
+    mark("29_reselect_local_files_at_same_path");
+    await click("btn-reset");
     await loadFx("case_a_located");
 
     // 08. Non-singleton evidence gap [1, 3]

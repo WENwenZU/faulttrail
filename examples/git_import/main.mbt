@@ -8,8 +8,8 @@
 /// 2. imports the first-parent range `main~7..main` through `@gitio`;
 /// 3. runs an investigation on the imported sequence: endpoints, advice, a
 ///    retraction, a re-record, and a replay;
-/// 4. checks the rejection cases: missing repository, side branch as a start,
-///    reversed range, and a repository path containing a space.
+/// 4. checks that full IDs and symbolic refs agree in a path with a space,
+///    then rejects missing repositories, off-chain starts and invalid ranges.
 ///
 /// The output is a PASS/FAIL trace; the exit code is 1 if anything fails.
 
@@ -225,21 +225,6 @@ fn check_rejections(report : Report, repo : String, root : String) -> Unit {
       )
     Ok(_) => report.check(false, "a single-commit range is refused")
   }
-  // A clone whose path contains a space exercises the argument vector.
-  if run_git(["clone", repo, "\{root}/repo with space"]) {
-    match
-      @gitio.import_range("\{root}/repo with space", "main~7", "main", 100) {
-      Err(_) => report.check(false, "a repository path with a space imports")
-      Ok(spaced) =>
-        report.check(
-          spaced.ids ==
-          @gitio.import_range(repo, "main~7", "main", 100).unwrap().ids,
-          "a repository path with a space imports",
-        )
-    }
-  } else {
-    report.check(false, "a repository path with a space imports")
-  }
 }
 
 ///|
@@ -249,7 +234,7 @@ fn main {
   @fs.create_dir(root) catch {
     _ => ()
   }
-  let repo = "\{root}/repo"
+  let repo = "\{root}/repo with space"
   if !build_repository(repo) {
     println("FAIL: could not build the synthetic repository")
     set_exit_code(1)
@@ -268,6 +253,14 @@ fn main {
         "imported: \{range.ids.length()} positions (\{range.from_id}..\{range.to_id})",
       )
       investigate(report, range)
+      match @gitio.import_range(repo, range.from_id, range.to_id, 100) {
+        Ok(exact) =>
+          report.check(
+            exact.ids == range.ids,
+            "a repository path with a space imports",
+          )
+        Err(_) => report.check(false, "a repository path with a space imports")
+      }
       check_rejections(report, repo, root)
     }
   }
