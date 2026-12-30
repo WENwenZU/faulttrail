@@ -8,10 +8,10 @@
 - **托管 CI（GitHub Actions）**：<https://github.com/WENwenZU/faulttrail/actions>
 - **在线演示工作台（GitHub Pages）**：<https://wenwenzu.github.io/faulttrail/>
 - **工作台录像**：[同一次提交出现相反结果，如何复核并撤回错误记录](https://raw.githubusercontent.com/WENwenZU/faulttrail/main/.github/demo/faulttrail-0.2.3-zh.mp4)（0.2.3，1 分 23 秒，MP4，中文合成旁白与图解） · [字幕](https://github.com/WENwenZU/faulttrail/blob/main/.github/demo/faulttrail-0.2.3-zh.srt)
-- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.6`）
+- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.7`）
 - **许可证**：Apache-2.0
 
-0.2.6 改进了工作台的长序列导航。再次检查会话时可以直接看到选中的提交，窄屏上也能读完整的提交编号。判定规则与 v1 封存格式不变。详见[更新记录](CHANGELOG.md)。
+0.2.7 修正了工作台首次打开时的文件选择时序。即使页面脚本尚在加载，已选的本地会话、清单和填写的预期摘要也会保留。没有本地输入时继续打开默认样例。判定规则与 v1 封存格式保持不变。详见[更新记录](CHANGELOG.md)。
 
 ---
 
@@ -181,7 +181,7 @@ let decoded = @seal.decode_manifest_bytes(encoded).unwrap()
 let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.digests.seal_sha256))
 ```
 
-> 运行 `moon add WENwenZU/faulttrail@0.2.6`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.6"`。
+> 运行 `moon add WENwenZU/faulttrail@0.2.7`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.7"`。
 
 ---
 

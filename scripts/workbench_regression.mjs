@@ -1082,12 +1082,20 @@ async function main() {
 
   // === 22. Engine unavailable (HTTP 404 Wasm) & recovery ===
   {
-    let blockWasm = true;
+    let blockWasm = false;
+    const entry = Promise.withResolvers();
     const negServer = await createStaticServer({
       rootDir: distDir,
       basePath: "/",
       port: 0,
       overrideHandler: (req, res, pathname) => {
+        if (pathname === "/app.js") {
+          entry.promise.then(() => {
+            res.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" });
+            res.end(fs.readFileSync(path.join(distDir, "app.js")));
+          });
+          return true;
+        }
         if (blockWasm && pathname.endsWith("/faulttrail.wasm")) {
           res.writeHead(404, { "Content-Type": "text/plain" });
           res.end("Not Found");
@@ -1098,6 +1106,37 @@ async function main() {
     });
     const negBrowser = await launchBrowser();
     try {
+      // The parser exposes native controls before the entry module runs.
+      await negBrowser.send("Page.navigate", { url: negServer.url });
+      await negBrowser.waitForCondition('!!document.getElementById("file-manifest") && !window.__FAULTTRAIL_UI_STATE__');
+      assert(await negBrowser.evaluate('document.getElementById("btn-reset").disabled && document.getElementById("btn-reinit").disabled'),
+        "36: cancellation controls enabled before listeners");
+      const { root } = await negBrowser.send("DOM.getDocument", { depth: 0 });
+      for (const [selector, name] of [
+        ["#file-session", "case_c_tampered.session"],
+        ["#file-session", "case_a_located.session"],
+        ["#file-manifest", "case_a_located.seal.json"],
+      ]) {
+        const { nodeId } = await negBrowser.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+        await negBrowser.send("DOM.setFileInputFiles", { nodeId, files: [path.join(distDir, "fixtures", name)] });
+      }
+      const sealA = JSON.parse(fs.readFileSync(path.join(distDir, "fixtures", "case_a_located.seal.json"), "utf8"));
+      await negBrowser.evaluate('document.getElementById("input-expected-sha").focus()');
+      await negBrowser.send("Input.insertText", { text: sealA.digests.seal_sha256 });
+      entry.resolve();
+      await negBrowser.waitForCondition(`(() => {
+        const s = window.__FAULTTRAIL_UI_STATE__?.();
+        return s && !s.sessionPending && !s.manifestPending && document.getElementById("fixture-select").options.length > 1;
+      })()`);
+      const first = await negBrowser.evaluate("window.__FAULTTRAIL_UI_STATE__()");
+      assert(!first.activeFixtureId && first.sessionName === "case_a_located.session" && first.hasAnalysisCache &&
+        first.manifestSource === "USER" && first.anchorSource === "USER", "36: startup replaced local input");
+      await negBrowser.evaluate('document.getElementById("btn-verify").click()');
+      assert(await negBrowser.evaluate('JSON.parse(document.getElementById("raw-output").textContent).result.status === "VERIFIED"'),
+        "36: startup verification");
+      mark("36_native_input_before_entry_module");
+
+      blockWasm = true;
       await negBrowser.navigateAndWait(negServer.url);
       await negBrowser.waitForCondition(`document.getElementById("engine-badge").textContent === "ENGINE UNAVAILABLE"`);
       const disabledBtn = await negBrowser.evaluate(`document.getElementById("btn-analyze").disabled`);
@@ -1225,6 +1264,7 @@ async function main() {
       await negBrowser.waitForCondition(ready + " && " + hasDemos + " && " + hasHash);
       mark("28_missing_optional_metadata_and_recovery");
     } finally {
+      entry.resolve();
       await negBrowser.close();
       await negServer.close();
     }

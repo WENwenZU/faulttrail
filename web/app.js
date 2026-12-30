@@ -537,9 +537,11 @@ async function initAll({ autoLoadDefault = false } = {}) {
   state.sessionValidated = false;
   clearManifest();
 
-  el.fileSession.value = "";
-  el.fileManifest.value = "";
-  el.inputExpectedSha.value = "";
+  if (!autoLoadDefault) {
+    el.fileSession.value = "";
+    el.fileManifest.value = "";
+    el.inputExpectedSha.value = "";
+  }
   el.fixtureSelect.value = "";
   el.fixtureDesc.textContent = "";
   el.sessionFileStatus.textContent = "No session loaded";
@@ -553,6 +555,14 @@ async function initAll({ autoLoadDefault = false } = {}) {
   const initialSession = state.sessionSeq;
   const initialManifest = state.manifestSeq;
   const initialAnchor = state.anchorEditSeq;
+
+  // Native inputs can receive a selection before the module attaches listeners.
+  // Use the usual handlers after capturing the counters that guard the demo.
+  if (autoLoadDefault) {
+    if (el.inputExpectedSha.value) handleExpectedShaInput();
+    handleSessionFileChange();
+    handleManifestFileChange();
+  }
 
   try {
     const bmResp = await fetch("./build-manifest.json", { cache: "no-store" });
@@ -742,8 +752,8 @@ function takeSelectedFile(input) {
   return file;
 }
 
-async function handleSessionFileChange(evt) {
-  const file = takeSelectedFile(evt.target);
+async function handleSessionFileChange() {
+  const file = takeSelectedFile(el.fileSession);
   if (!file) return;
 
   cancelPendingFixture();
@@ -798,8 +808,8 @@ async function handleSessionFileChange(evt) {
   }
 }
 
-async function handleManifestFileChange(evt) {
-  const file = takeSelectedFile(evt.target);
+async function handleManifestFileChange() {
+  const file = takeSelectedFile(el.fileManifest);
   if (!file) return;
 
   cancelPendingFixture();
@@ -1235,4 +1245,7 @@ window.__FAULTTRAIL_UI_STATE__ = () => ({
   hasSealCache: Boolean(state.lastSealRawBytes),
 });
 
+// Cancellation is available once the handlers above are bound, even while Wasm loads.
+el.btnReset.disabled = false;
+el.btnReinit.disabled = false;
 initAll({ autoLoadDefault: true });
