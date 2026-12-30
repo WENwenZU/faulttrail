@@ -68,6 +68,18 @@ export function recordBlockMessage(next) {
   return [...reasons, "无法追加记录（撤回不恢复额度）"].join("，");
 }
 
+// A suggestion's eligibility describes one commit. Conflicts and persistence
+// limits apply to the whole session, including the first suggestion.
+export function retestAvailability(suggestion, report, next) {
+  if (report.has_conflict) return { label: "先人工处理冲突", available: false };
+  if (next?.can_record === false || report.observation_budget_exhausted) {
+    return { label: "无法追加记录", available: false };
+  }
+  return suggestion.engine_auto_testable
+    ? { label: "符合继续测试条件", available: true }
+    : { label: "仅人工复核 / 受限", available: false };
+}
+
 export function formatOutcomeShort(outcomeObj) {
   if (!outcomeObj) return "暂无";
   const kind = outcomeObj.outcome;
@@ -693,7 +705,6 @@ export function renderRetestPanel(container, ctx, callbacks) {
 
   const budgetFlags = [];
   const next = ctx.nextRes?.result;
-  const blocked = next?.can_record === false;
   if (next?.event_limit_reached || next?.revision_limit_reached) budgetFlags.push(recordBlockMessage(next));
   if (ret.has_conflict) budgetFlags.push("存在证据冲突，请先人工处理。局部测试资格不代表可以立即执行。");
   if (ret.observation_budget_exhausted) budgetFlags.push("观察预算已耗尽（OBSERVATION_BUDGET_EXHAUSTED）");
@@ -721,6 +732,7 @@ export function renderRetestPanel(container, ctx, callbacks) {
     card.dataset.priority = s.priority;
     card.dataset.commitIndex = String(s.commit_index);
     card.dataset.autoTestable = String(s.engine_auto_testable);
+    const availability = retestAvailability(s, ret, next);
 
     const hdr = el("span", "wc-head");
     hdr.appendChild(el("span", `pill prio-pill-${s.priority}`, `#${s.rank} ${s.priority}`));
@@ -728,8 +740,8 @@ export function renderRetestPanel(container, ctx, callbacks) {
     hdr.appendChild(
       el(
         "span",
-        `pill ${s.engine_auto_testable && !ret.has_conflict && !blocked ? "st-good" : "st-mixed"}`,
-        ret.has_conflict ? "先人工处理冲突" : blocked ? "无法追加记录" : s.engine_auto_testable ? "符合继续测试条件" : "仅人工复核 / 受限"
+        `pill ${availability.available ? "st-good" : "st-mixed"}`,
+        availability.label
       )
     );
     card.appendChild(hdr);

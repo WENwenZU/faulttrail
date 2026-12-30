@@ -16,6 +16,7 @@ import {
   formatDiffCount,
   formatExpectedAnchor,
   recordBlockMessage,
+  retestAvailability,
   renderOverviewCards,
   renderTimeline,
   renderCommitInspector,
@@ -995,14 +996,15 @@ function runRetest() {
   renderWorkbench();
   const r = env.result || {};
   const top = Array.isArray(r.suggestions) && r.suggestions[0] ? r.suggestions[0] : null;
+  const availability = top && retestAvailability(top, r, state.nextRes?.result);
   renderEnvelope(env, [
     ["Operation", "retest"],
     ["Exit Code", String(env.exit_code)],
     ["Engine Outcome", r.engine_outcome],
     ["Suggestions", String(Array.isArray(r.suggestions) ? r.suggestions.length : 0)],
     ["Truncated", String(r.suggestions_truncated)],
-    ["Top Suggestion", top ? `${top.priority} ${top.commit_id} (auto=${top.engine_auto_testable})` : "none"],
-    ["Top Guidance", top ? top.retest_guidance : "none"],
+    ["Top Suggestion", top ? `${top.priority} ${top.commit_id} · ${availability.label}` : "none"],
+    ["Engine Guidance", top ? top.retest_guidance : "none"],
     ["Obs / Step Budget Exhausted", `${r.observation_budget_exhausted} / ${r.step_budget_exhausted}`],
   ]);
   return env;

@@ -8,10 +8,10 @@
 - **托管 CI（GitHub Actions）**：<https://github.com/WENwenZU/faulttrail/actions>
 - **在线演示工作台（GitHub Pages）**：<https://wenwenzu.github.io/faulttrail/>
 - **工作台录像**：[同一次提交出现相反结果，如何复核并撤回错误记录](https://raw.githubusercontent.com/WENwenZU/faulttrail/main/.github/demo/faulttrail-0.2.3-zh.mp4)（0.2.3，1 分 23 秒，MP4，中文合成旁白与图解） · [字幕](https://github.com/WENwenZU/faulttrail/blob/main/.github/demo/faulttrail-0.2.3-zh.srt)
-- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.9`）
+- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.10`）
 - **许可证**：Apache-2.0
 
-0.2.9 的工作台会说明清单能否解码，以及外部摘要、清单声明和重算结果之间的差异。清单无法解码时，页面明确提示无法比较。若只有清单声明不同，差异表会指出这一项。判定规则、CLI 退出码与 v1 封存格式保持不变。详见[更新记录](CHANGELOG.md)。
+0.2.10 的复测摘要和建议卡会同时考虑当前会话的冲突与写入限制。工作台也会说明清单能否解码，以及外部摘要、清单声明和重算结果之间的差异。清单无法解码时，页面明确提示无法比较。若只有清单声明不同，差异表会指出这一项。判定规则、CLI 退出码与 v1 封存格式保持不变。详见[更新记录](CHANGELOG.md)。
 
 ---
 
@@ -181,7 +181,7 @@ let decoded = @seal.decode_manifest_bytes(encoded).unwrap()
 let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.digests.seal_sha256))
 ```
 
-> 运行 `moon add WENwenZU/faulttrail@0.2.9`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.9"`。
+> 运行 `moon add WENwenZU/faulttrail@0.2.10`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.10"`。
 
 ---
 
@@ -211,6 +211,7 @@ let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.dige
 
 - 当引擎仍能给出候选位置时，`next --json` 保留 `need-observation` 和退出码 0。如果无法继续追加，它会返回 `can_record=false`，并将下列命中的限制标为 `true`。观察额度用尽对应 `observation_budget_exhausted`，事件达到 10,000 条对应 `event_limit_reached`，修订号达到 1,000,000,000 对应 `revision_limit_reached`。撤回会新增事件，也不会返还观察额度。
 - 未标出上述限制时，写入仍需通过 4 MiB 会话大小和文件状态检查。存在冲突时请先人工复核，即使某个位置仍符合尝试次数限制。
+- 复测建议的 `engine_auto_testable` 只表明单个位置的引擎资格。操作摘要和建议卡会先提示会话冲突或写入限制。即使单个位置符合条件，修订号到达上限后也不能追加记录。
 - Markdown 分析报告与 JSON 一样列出观察预算、步数预算的耗尽状态和 `suggestions_truncated`。默认最多显示 32 条建议，第 33 条触发截断提示。
 - CLI 和工作台按最终 UTF-8 清单字节数（含末尾换行）检查 8 MiB 上限。超限时不导出清单，工作台的观察记录预览会提示原因，仍可下载原始有效会话。读取 v1 清单时还会核对 `sequence.fnv1a64_digest` 与提交序列是否一致。
 - 库调用方如需保存清单，请用 `encode_manifest_checked`。它会按 v1 文件规则回读本次导出的文本。内存会话可独立重放，例如超过 10,000 条事件后仍可核对内存证据，但无法导出为 v1 文件。

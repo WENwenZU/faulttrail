@@ -637,6 +637,23 @@ async function main() {
     const fixtureBytes = name => fs.readFileSync(path.join(repoRoot, "web", "fixtures", name));
     const budget = fixtureBytes("case_d_obs_budget.session").toString();
     const click = id => browser.evaluate(`document.getElementById("${id}").click()`);
+    const checkTopSuggestion = async (label, eligible) => {
+      await click("btn-retest");
+      const top = await browser.evaluate(`(() => {
+        const card = document.querySelector("#pane-retest .retest-card");
+        const summary = [...document.querySelectorAll("#summary-grid .kv-item")]
+          .find(item => item.querySelector(".kv-label").textContent === "Top Suggestion");
+        return {
+          detail: card?.querySelector(".wc-head")?.textContent,
+          local: card?.dataset.autoTestable,
+          summary: summary?.querySelector(".kv-value")?.textContent
+        };
+      })()`);
+      assert(top.local === String(eligible) && top.detail?.includes(label),
+        "retest control: " + JSON.stringify(top));
+      assert(top.summary?.includes(label) && !top.summary.includes("auto=true"),
+        "retest summary must match the decision on the card: " + JSON.stringify(top));
+    };
     const uiState = () => browser.evaluate("window.__FAULTTRAIL_UI_STATE__()");
     for (const limit of [3, 4]) {
       const text = budget.replace("limits 2 ", `limits ${limit} `).replace("events 2", "events 4")
@@ -660,6 +677,12 @@ async function main() {
     await click("btn-next");
     assert(await browser.evaluate(`document.querySelector("#overview-grid").textContent.includes("修订号已达上限") &&
       !document.querySelector("#pane-retest").textContent.includes("符合继续测试条件")`), "revision cap blocks continued testing");
+    await checkTopSuggestion("无法追加记录", true);
+    await pickLocal("file-session", "available.session", Buffer.from(budget.replace("limits 2 ", "limits 3 ")));
+    await checkTopSuggestion("符合继续测试条件", true);
+    await pickLocal("file-session", "exhausted.session", Buffer.from(budget));
+    await checkTopSuggestion("无法追加记录", false);
+    mark("42_retest_summary_matches_session_limits");
     const longSeq = path.join(tmpDir, "long.seq");
     const longFile = path.join(tmpDir, "long.session");
     fs.writeFileSync(longSeq, "x".repeat(66000) + "\ny\n");
@@ -809,6 +832,7 @@ async function main() {
     // 08. Non-singleton evidence gap [1, 3]
     await pickLocal("file-session", "gap.session", dyn.gap);
     assert(await browser.evaluate(`document.querySelector('#pane-retest [data-auto-testable="true"]')?.textContent.includes("先人工处理冲突")`), "W4: conflict takes precedence over local eligibility");
+    await checkTopSuggestion("先人工处理冲突", false);
     const st08 = await browser.evaluate(`document.getElementById("pane-transitions").textContent`);
     assert(st08.includes("[1, 3]") && st08.includes("存在中间证据缺口"), "08: non-singleton gap [1, 3] rendered");
     mark("08_evidence_gap_non_singleton");
