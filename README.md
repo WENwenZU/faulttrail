@@ -8,10 +8,10 @@
 - **托管 CI（GitHub Actions）**：<https://github.com/WENwenZU/faulttrail/actions>
 - **在线演示工作台（GitHub Pages）**：<https://wenwenzu.github.io/faulttrail/>
 - **工作台录像**：[同一次提交出现相反结果，如何复核并撤回错误记录](https://raw.githubusercontent.com/WENwenZU/faulttrail/main/.github/demo/faulttrail-0.2.3-zh.mp4)（0.2.3，1 分 23 秒，MP4，中文合成旁白与图解） · [字幕](https://github.com/WENwenZU/faulttrail/blob/main/.github/demo/faulttrail-0.2.3-zh.srt)
-- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.8`）
+- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.9`）
 - **许可证**：Apache-2.0
 
-0.2.8 的工作台把封存基线与当前会话的事件位置、观察编号和提交分别列出。若差异未列全，页面显示已返回的条数并提示核查原始日志。编辑预期摘要后，旧的格式错误提示随之清除，需重新核验才能取得新报告。判定规则、CLI 退出码与 v1 封存格式保持不变。详见[更新记录](CHANGELOG.md)。
+0.2.9 的工作台会说明清单能否解码，以及外部摘要、清单声明和重算结果之间的差异。清单无法解码时，页面明确提示无法比较。若只有清单声明不同，差异表会指出这一项。判定规则、CLI 退出码与 v1 封存格式保持不变。详见[更新记录](CHANGELOG.md)。
 
 ---
 
@@ -181,7 +181,7 @@ let decoded = @seal.decode_manifest_bytes(encoded).unwrap()
 let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.digests.seal_sha256))
 ```
 
-> 运行 `moon add WENwenZU/faulttrail@0.2.8`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.8"`。
+> 运行 `moon add WENwenZU/faulttrail@0.2.9`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.9"`。
 
 ---
 
@@ -214,6 +214,8 @@ let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.dige
 - Markdown 分析报告与 JSON 一样列出观察预算、步数预算的耗尽状态和 `suggestions_truncated`。默认最多显示 32 条建议，第 33 条触发截断提示。
 - CLI 和工作台按最终 UTF-8 清单字节数（含末尾换行）检查 8 MiB 上限。超限时不导出清单，工作台的观察记录预览会提示原因，仍可下载原始有效会话。读取 v1 清单时还会核对 `sequence.fnv1a64_digest` 与提交序列是否一致。
 - 库调用方如需保存清单，请用 `encode_manifest_checked`。它会按 v1 文件规则回读本次导出的文本。内存会话可独立重放，例如超过 10,000 条事件后仍可核对内存证据，但无法导出为 v1 文件。
+- 已提供外部摘要时，如果清单无法解码，工作台会提示“清单未解码，无法比较”。此时 v1 核验 JSON 仍保留 `expected_anchor="MISMATCH"`，但 `manifest_valid=false` 且 `recomputed_seal_sha256=null`，不能据此认定摘要不同。未提供摘要时仍显示 `NOT_PROVIDED`。
+- 清单可解码时，外部摘要须同时与清单声明值和基线重算值一致。如果只与重算值一致，核验仍返回 `MISMATCH`。当前会话也能解码时，v1 报告中 `expected_sha256` 行的两个值相同，声明值的差异见 `seal_sha256` 行。当前会话无法解码时，差异表只列出会话错误，仍可在封存基线栏对照声明值与重算值。
 - 单独更换核验清单会清除演示摘要，保留当前会话来源和手动输入的摘要。页面显示“合成演示样例”时，参与核验的会话仍来自内置样例。
 - 核验时，重排伴随增删可能改变同一编号指向的观察。重复事件可能有多种配对方式，请对照事件顺序和撤回对象。导入本地会话会清除演示清单和演示摘要，保留手动选择的清单与手动填写的摘要。
 - 如果日志仅重排，或一侧事件能按原顺序全部匹配另一侧，同一撤回编号可能改指另一提交。例如在开头插入 c 的观察后，撤回 #0 可能从撤回 a 的观察变为撤回 c 的观察。两个目标提交在任一日志中都没有重复观察时，完整核验会额外给出 `RETRACTION_CHANGED`，字段为 `target_commit`。

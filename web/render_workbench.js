@@ -109,6 +109,15 @@ export function buildEventModel(sealManifest, errorCode = null) {
   return { items, byObsId, byCommitIndex, retractedBy, errorCode };
 }
 
+// v1 also reports MISMATCH when an anchor was supplied but no digest could be computed.
+export function formatExpectedAnchor(integrity) {
+  if (integrity.expected_anchor === "MISMATCH" && integrity.manifest_valid === false &&
+      integrity.recomputed_seal_sha256 == null) {
+    return "清单未解码，无法比较";
+  }
+  return integrity.expected_anchor;
+}
+
 export function formatDiffCount(report) {
   return report.diff_truncated
     ? `已返回 ${report.diff_count} 项，差异未列全`
@@ -202,7 +211,7 @@ export function renderOverviewCards(container, ctx) {
   cards.push({
     title: "封存核验状态",
     value: ver
-      ? `${ver.status}（anchor: ${ver.integrity.expected_anchor}）`
+      ? `${ver.status}（anchor: ${formatExpectedAnchor(ver.integrity)}）`
       : "未核验 / 已失效",
     sub: ver
       ? `${formatDiffCount(ver)} · 结论变化=${String(ver.replay.outcome_changed)} · 摘要来源=${anchorSource}`
@@ -816,7 +825,7 @@ export function renderSealComparisonPanel(container, ctx) {
   const banner = el(
     "div",
     bannerCls,
-    `核验结论：${v.status}（exit_code=${verEnv.exit_code}） · 外部摘要锚点：${l1.expected_anchor}（来源=${ctx.anchorSource}） · 结论变化：${String(l2.outcome_changed)} · ${formatDiffCount(v)}` +
+    `核验结论：${v.status}（exit_code=${verEnv.exit_code}） · 外部摘要锚点：${formatExpectedAnchor(l1)}（来源=${ctx.anchorSource}） · 结论变化：${String(l2.outcome_changed)} · ${formatDiffCount(v)}` +
       (v.diff_truncated ? "。撤回对象的变化也可能未列出，请对照原始日志。" : "")
   );
   container.appendChild(banner);
@@ -871,7 +880,7 @@ export function renderSealComparisonPanel(container, ctx) {
     el(
       "div",
       "meta-line",
-      `manifest_valid=${String(l1.manifest_valid)} · sequence=${String(l1.sequence_digest_ok)} · rules=${String(l1.rules_digest_ok)} · events=${String(l1.events_digest_ok)} · outcome=${String(l1.outcome_digest_ok)} · seal=${String(l1.seal_digest_ok)} · expected_anchor=${l1.expected_anchor}`
+      `manifest_valid=${String(l1.manifest_valid)} · sequence=${String(l1.sequence_digest_ok)} · rules=${String(l1.rules_digest_ok)} · events=${String(l1.events_digest_ok)} · outcome=${String(l1.outcome_digest_ok)} · seal=${String(l1.seal_digest_ok)} · 锚点比较=${formatExpectedAnchor(l1)}`
     )
   );
   layers.appendChild(l1Box);
@@ -914,12 +923,20 @@ export function renderSealComparisonPanel(container, ctx) {
       tr.appendChild(el("td", "muted-mono", d.section));
       tr.appendChild(el("td", "mono-small", formatDiffSide(d, "baseline")));
       tr.appendChild(el("td", "mono-small", formatDiffSide(d, "current")));
+      // v1 pairs the external and recomputed values even if only the declared digest differs.
+      const declaredMismatch = d.kind === "MANIFEST_DIGEST_MISMATCH" &&
+        d.field === "expected_sha256" && l1.seal_digest_ok === false &&
+        d.old_value != null && d.old_value === d.new_value && d.new_value === l1.recomputed_seal_sha256;
       let changeStr = d.field ?? "";
-      if (d.old_value != null || d.new_value != null) {
+      if (declaredMismatch) {
+        changeStr += `: ${d.old_value}`;
+      } else if (d.old_value != null || d.new_value != null) {
         changeStr += `${d.field ? ": " : ""}${d.old_value ?? ""} → ${d.new_value ?? ""}`;
       }
       tr.appendChild(el("td", "mono-strong", changeStr));
-      tr.appendChild(el("td", "", d.detail));
+      tr.appendChild(el("td", "", declaredMismatch
+        ? "外部摘要与基线重算值一致，但清单声明的总摘要不同。"
+        : d.detail));
       tbody.appendChild(tr);
     }
     tbl.appendChild(tbody);

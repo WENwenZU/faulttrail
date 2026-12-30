@@ -854,6 +854,56 @@ async function main() {
       "16: editing the anchor preserves the session diagnostic");
     mark("16_corrupt_session_and_manifest");
 
+    // The v1 wire value alone cannot distinguish an unreadable seal from a mismatch.
+    await pickLocal("file-manifest", "broken.json", Buffer.from("{"));
+    const checkAnchorView = async (anchor, code, rawAnchor, displayed, decoded) => {
+      const { env, bannerText } = await runVerifyWithAnchor(anchor);
+      const info = env.result.integrity;
+      assert(env.exit_code === code && info.expected_anchor === rawAnchor &&
+        info.manifest_valid === decoded && (info.recomputed_seal_sha256 !== null) === decoded,
+        "40: preserve v1 anchor and decoding status");
+      const fields = await browser.evaluate(`(() => {
+        const summary = Array.from(document.querySelectorAll("#summary-grid .kv-item"))
+          .find(row => row.querySelector(".kv-label").textContent === "L1 Expected Anchor");
+        return [document.querySelector("#overview-grid .ov-card:last-child .ov-value").textContent,
+          document.querySelector("#pane-seal .layer-box .meta-line").textContent,
+          summary.querySelector(".kv-value").textContent];
+      })()`);
+      assert([...fields, bannerText].every(t => displayed === "无法比较"
+        ? t.includes(displayed) && !t.includes("MISMATCH")
+        : t.split(/[^A-Z_]+/).includes(displayed)), "40: anchor presentation " + displayed);
+    };
+    await pickLocal("file-session", "valid.session", fixtureBytes("case_a_located.session"));
+    await checkAnchorView(CASE_A_ANCHOR, 1, "MISMATCH", "无法比较", false);
+    await checkAnchorView("", 1, "NOT_PROVIDED", "NOT_PROVIDED", false);
+    await pickLocal("file-manifest", "future.json", Buffer.from(JSON.stringify({
+      ...JSON.parse(caseASealBuf), format_version: 2,
+    })));
+    await checkAnchorView(CASE_A_ANCHOR, 8, "MISMATCH", "无法比较", false);
+    await pickLocal("file-manifest", "valid.json", caseASealBuf);
+    assert(!(await uiState()).verifyFresh, "40: replacement requires re-verification");
+    await checkAnchorView(WRONG_ANCHOR, 7, "MISMATCH", "MISMATCH", true);
+    await checkAnchorView(CASE_A_ANCHOR, 0, "MATCH", "MATCH", true);
+    await pickLocal("file-session", "bad.session", Buffer.from("invalid\n"));
+    await checkAnchorView(WRONG_ANCHOR, 1, "MISMATCH", "MISMATCH", true);
+    mark("40_anchor_unavailable_only_without_manifest_comparison");
+
+    // The declared digest can differ even when the external and recomputed values agree.
+    await pickLocal("file-session", "valid.session", fixtureBytes("case_a_located.session"));
+    const alteredSeal = JSON.parse(caseASealBuf);
+    alteredSeal.digests.seal_sha256 = WRONG_ANCHOR;
+    await pickLocal("file-manifest", "altered.json", Buffer.from(JSON.stringify(alteredSeal)));
+    const altered = await runVerifyWithAnchor(CASE_A_ANCHOR);
+    const anchorDiff = altered.env.result.diffs.find(d => d.field === "expected_sha256");
+    assert(altered.env.exit_code === 7 && altered.env.result.integrity.expected_anchor === "MISMATCH" &&
+      anchorDiff.old_value === CASE_A_ANCHOR && anchorDiff.new_value === CASE_A_ANCHOR &&
+      altered.paneText.includes("外部摘要与基线重算值一致") && !altered.paneText.includes(anchorDiff.detail),
+      "41: identify the differing declared digest");
+    const changedAnchor = await runVerifyWithAnchor(WRONG_ANCHOR);
+    assert(changedAnchor.env.exit_code === 7 && changedAnchor.paneText.includes(anchorDiff.detail) &&
+      !changedAnchor.paneText.includes("外部摘要与基线重算值一致"), "41: retain actual anchor mismatch");
+    mark("41_distinguish_declared_digest_from_recomputed_value");
+
     // 17 & 23. Special ASCII chars safe DOM + dynamic non-fixture session cross-checked against CLI
     await pickLocal("file-session", "special.session", dyn.specialChars);
     const st17 = await browser.evaluate(`(() => {
