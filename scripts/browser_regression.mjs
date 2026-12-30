@@ -32,6 +32,19 @@ function sha256(buf) {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
+// Wasm becomes ready before the menu and the default example finish loading.
+// Only the tests that select an example need the latter precondition.
+async function waitForFixtureMenu(browser) {
+  await browser.waitForCondition(`(() => {
+    const state = window.__FAULTTRAIL_UI_STATE__?.();
+    const menu = document.getElementById("fixture-select");
+    return window.__FAULTTRAIL_BRIDGE__?.getStatus().initialized === true &&
+      state?.activeFixtureId === "case_b_conflict" &&
+      !state.fixturePending && !state.sessionPending && !state.manifestPending &&
+      !!menu?.querySelector('option[value="case_a_located"]');
+  })()`);
+}
+
 async function runRootAndSubpath(distDir, screenshotsDir) {
   const results = {};
   for (const basePath of ["/", "/faulttrail/"]) {
@@ -68,6 +81,7 @@ async function runRootAndSubpath(distDir, screenshotsDir) {
 
       // Drive real UI on root path to capture the 3 required real screenshots
       if (basePath === "/") {
+        await waitForFixtureMenu(browser);
         // Screenshot 1: Case A (Located v2)
         await browser.evaluate(`(() => {
           const sel = document.getElementById("fixture-select");
@@ -488,9 +502,7 @@ async function runPhase4A1StateRegression(distDir) {
 
   try {
     await browser.navigateAndWait(server.url);
-    await browser.waitForCondition(
-      "window.__FAULTTRAIL_BRIDGE__ && window.__FAULTTRAIL_BRIDGE__.getStatus().initialized === true"
-    );
+    await waitForFixtureMenu(browser);
 
     const fixDir = path.join(repoRoot, "web", "fixtures");
     const fixturesB64 = {
@@ -534,7 +546,14 @@ async function runPhase4A1StateRegression(distDir) {
         inp.value = val;
         inp.dispatchEvent(new Event("input", { bubbles: true }));
       };
+      // Reinitializing clears the old menu and fetches a new index after
+      // the Wasm engine is ready. Do not click a missing option.
+      const waitForOption = (id) => waitUntil(
+        () => Array.from(document.getElementById("fixture-select").options).some(opt => opt.value === id),
+        "fixture option " + id
+      );
       const loadFixture = async (id) => {
+        await waitForOption(id);
         const sel = document.getElementById("fixture-select");
         sel.value = id;
         document.getElementById("btn-load-fixture").click();
@@ -1218,6 +1237,7 @@ async function runPhase4A1StateRegression(distDir) {
       }
       // R2: Fixture seal fetch pending -> click Re-initialize -> no Loading..., late response ignored
       {
+        await waitForOption("case_a_located");
         const h = fetchHook("case_a_located.seal.json");
         document.getElementById("fixture-select").value = "case_a_located";
         document.getElementById("btn-load-fixture").click();
