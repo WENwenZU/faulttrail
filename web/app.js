@@ -13,6 +13,7 @@ import {
 import {
   clearNode,
   buildEventModel,
+  formatDiffCount,
   recordBlockMessage,
   renderOverviewCards,
   renderTimeline,
@@ -77,6 +78,7 @@ const state = {
 
   // Derived raw byte caches (exact Wasm UTF-8 outputs)
   lastOperation: null,
+  displayedErrorCode: null,
   lastSealRawBytes: null,
   lastAnalysisJsonBytes: null,
   lastAnalysisMdBytes: null,
@@ -154,12 +156,14 @@ function revokeAllBlobUrls() {
   state.activeBlobUrls = [];
 }
 
-function showError(message) {
+function showError(message, code = null) {
+  state.displayedErrorCode = code;
   el.errorBox.textContent = message;
   el.errorBox.classList.add("visible");
 }
 
 function clearError() {
+  state.displayedErrorCode = null;
   el.errorBox.textContent = "";
   el.errorBox.classList.remove("visible");
 }
@@ -864,6 +868,7 @@ async function handleManifestFileChange() {
 }
 
 function handleExpectedShaInput() {
+  if (state.displayedErrorCode === "INVALID_EXPECTED_SHA256") clearError();
   state.anchorEditSeq += 1;
   const trimmed = el.inputExpectedSha.value.trim();
   state.anchorSource = trimmed.length === 0 ? "NONE" : "USER";
@@ -875,7 +880,8 @@ function renderEnvelope(env, summaryRows) {
   el.rawOutput.textContent = JSON.stringify(env, null, 2);
   if (!env.ok) {
     showError(
-      `[${env.error.source}/${env.error.code}] (exit ${env.exit_code}) ${env.error.message}`
+      `[${env.error.source}/${env.error.code}] (exit ${env.exit_code}) ${env.error.message}`,
+      env.error.code
     );
     renderKvGrid(el.summaryGrid, [
       ["Operation", env.operation],
@@ -1065,7 +1071,7 @@ function runVerify() {
     ["L1 Expected Anchor", l1.expected_anchor],
     ["L2 Baseline Trusted", String(l2.baseline_trusted)],
     ["L2 Outcome Changed", String(l2.outcome_changed)],
-    ["Diff Count", String(r.diff_count)],
+    ["Diff Count", formatDiffCount(r)],
     ["L3 Provenance", r.provenance],
   ]);
   return env;

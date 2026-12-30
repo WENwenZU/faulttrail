@@ -733,6 +733,76 @@ async function main() {
     assert(restored.anchorSource === "USER" && restored.manifestSource === "USER" &&
       (await runVerifyWithAnchor(null)).env.result.status === "VERIFIED", "29: restored manifest and manual anchor");
     mark("30_reselect_local_files_at_same_path");
+
+    // Anchor edits invalidate an obsolete validation alert, never another diagnostic.
+    const editAnchor = async text => {
+      await browser.evaluate('document.getElementById("input-expected-sha").select()');
+      await browser.send("Input.insertText", { text });
+    };
+    const alertText = () => browser.evaluate('document.querySelector("#error-box.visible")?.textContent || ""');
+    for (const invalid of ["bad", "a".repeat(1025)]) {
+      const rejected = (await runVerifyWithAnchor(invalid)).env;
+      assert(rejected.exit_code === 2 && rejected.error.code === "INVALID_EXPECTED_SHA256" &&
+        (await alertText()).includes("INVALID_EXPECTED_SHA256"), "37: invalid anchor is reported");
+      await editAnchor(CASE_A_ANCHOR);
+      const edited = await uiState();
+      assert(!await alertText(), "37: stale anchor error after correction");
+      assert(!edited.hasVerifyCache && !edited.verifyFresh && await browser.evaluate(
+        'document.getElementById("dl-verify-json").disabled && document.getElementById("summary-grid").textContent.includes("STALE_OR_PENDING")'),
+        "37: editing does not restore a verification");
+      assert((await runVerifyWithAnchor(null)).env.result.status === "VERIFIED" &&
+        (await uiState()).verifyFresh && !await alertText(), "37: explicit verification restores the report");
+    }
+    mark("37_anchor_error_expires_on_edit");
+
+    // Compare the two sides of a real reorder without borrowing a missing observation ID.
+    const swapped = fixtureBytes("case_a_located.session").toString()
+      .replace("record 0 0 passed 1 0\nrecord 1 2 failed 1 0", "record 0 2 failed 1 0\nrecord 1 0 passed 1 0");
+    await pickLocal("file-session", "swap.session", Buffer.from(swapped));
+    const swapReport = (await runVerifyWithAnchor(CASE_A_ANCHOR)).env.result;
+    const swapRow = swapReport.diffs[0];
+    const sides = await browser.evaluate(`Array.from(document.querySelector(".diff-table tbody tr").cells, c => c.textContent)`);
+    assert(swapRow.kind === "EVENT_REORDERED" && swapRow.baseline_obs_id === null &&
+      swapRow.baseline_event_pos === 1 && swapRow.current_obs_id === 0 && swapRow.current_event_pos === 0 &&
+      sides[2] === "ev 1" && sides[3] === "obs #0 · ev 0 · 提交 v2 (#2)", "38: keep event and observation on the same side");
+    const columns = await browser.evaluate(`Array.from(document.querySelectorAll("#pane-seal .compare-col"), c => c.textContent)`);
+    assert(columns[0].includes("recomputed_seal_sha256") && columns[0].includes(swapReport.integrity.recomputed_seal_sha256) &&
+      !columns[1].includes("recomputed_seal_sha256") && !columns[1].includes(CASE_A_ANCHOR), "38: recomputation belongs to the baseline");
+    mark("38_separate_diff_sides_and_baseline_digest");
+
+    // A complete 256-entry report and a truncated one have the same length.
+    const diffSeq = path.join(tmpDir, "diff.seq");
+    const emptyPath = path.join(tmpDir, "empty-diff.session");
+    const indices = Array.from({ length: 256 }, (_, i) => i);
+    fs.writeFileSync(diffSeq, indices.map(i => "q" + i).join("\n") + "\n");
+    assert(runCli(cliJs, ["start", "--sequence", diffSeq, "--session", emptyPath]).exitCode === 0, "39: empty session");
+    const diffSession = ids => {
+      const events = ids.map((idx, i) => `record ${i} ${idx} passed 1 0`);
+      events.push("retract 0");
+      return fs.readFileSync(emptyPath, "utf8").replace("revision 1", "revision " + (events.length + 1))
+        .replace("events 0", "events " + events.length + "\n" + events.join("\n"));
+    };
+    for (const [n, count, truncated] of [[128, 1, true], [255, 256, false], [256, 256, true]]) {
+      const ids = indices.slice(0, n);
+      const current = n === 128 ? [128, ...ids] : [...ids.slice(1), 0];
+      const base = path.join(tmpDir, "base-" + n + ".session");
+      const manifest = base + ".json";
+      fs.writeFileSync(base, diffSession(ids));
+      assert(runCli(cliJs, ["seal", "--session", base, "--out", manifest]).exitCode === 0, "39: baseline seal");
+      const bytes = fs.readFileSync(manifest);
+      await pickLocal("file-session", "rotated.session", Buffer.from(diffSession(current)));
+      await pickLocal("file-manifest", "base.json", bytes);
+      const { env, bannerText } = await runVerifyWithAnchor(JSON.parse(bytes).digests.seal_sha256);
+      assert(env.exit_code === (truncated ? 8 : 7) && env.result.diff_count === count &&
+        env.result.diff_truncated === truncated, "39: expected comparison boundary " + n);
+      const labels = await browser.evaluate(`["overview-grid", "summary-grid"].map(id => document.getElementById(id).textContent)`);
+      const expected = truncated ? `已返回 ${count} 项，差异未列全` : `差异 ${count} 项`;
+      assert([...labels, bannerText].every(t => t.includes(expected) && t.includes("差异未列全") === truncated) &&
+        bannerText.includes("撤回对象") === truncated, "39: show truncation on every surface " + n);
+    }
+    mark("39_visible_diff_truncation");
+
+
     await click("btn-reset");
     await loadFx("case_a_located");
 
@@ -778,6 +848,10 @@ async function main() {
     assert(st16m.text.includes("INVALID_INPUT") && st16m.okBoxes === 0, "16: corrupt manifest not green");
     await pickLocal("file-session", "bad.session", Buffer.from("not-a-valid-session\n"));
     assert((await browser.evaluate(`document.getElementById("error-box").textContent`)).includes("SESSION_DECODE_ERROR"), "16: corrupt session error");
+    const sessionError = await alertText();
+    await editAnchor(CASE_A_ANCHOR);
+    assert(sessionError.includes("SESSION_DECODE_ERROR") && (await alertText()) === sessionError,
+      "16: editing the anchor preserves the session diagnostic");
     mark("16_corrupt_session_and_manifest");
 
     // 17 & 23. Special ASCII chars safe DOM + dynamic non-fixture session cross-checked against CLI

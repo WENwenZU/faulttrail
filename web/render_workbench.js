@@ -109,6 +109,12 @@ export function buildEventModel(sealManifest, errorCode = null) {
   return { items, byObsId, byCommitIndex, retractedBy, errorCode };
 }
 
+export function formatDiffCount(report) {
+  return report.diff_truncated
+    ? `已返回 ${report.diff_count} 项，差异未列全`
+    : `差异 ${report.diff_count} 项`;
+}
+
 export function renderOverviewCards(container, ctx) {
   clearNode(container);
   const { sessionName, activeFixtureId, inspectRes, nextRes, analyzeRes, verifyRes, anchorSource } = ctx;
@@ -199,7 +205,7 @@ export function renderOverviewCards(container, ctx) {
       ? `${ver.status}（anchor: ${ver.integrity.expected_anchor}）`
       : "未核验 / 已失效",
     sub: ver
-      ? `差异 ${ver.diff_count} 项 · 结论变化=${String(ver.replay.outcome_changed)} · 摘要来源=${anchorSource}`
+      ? `${formatDiffCount(ver)} · 结论变化=${String(ver.replay.outcome_changed)} · 摘要来源=${anchorSource}`
       : `摘要来源=${anchorSource}（加载封存清单后点击“核验封存”）`,
     tone: verTone,
   });
@@ -747,6 +753,23 @@ export function renderRetestPanel(container, ctx, callbacks) {
   container.appendChild(list);
 }
 
+// A reorder can supply only the event position on one side. Keep IDs local to their side.
+function formatDiffSide(diff, side) {
+  const obs = diff[side + "_obs_id"];
+  const event = diff[side + "_event_pos"];
+  const commit = diff[side + "_commit"];
+  const index = diff[side + "_commit_index"];
+  const parts = [];
+  if (obs != null) parts.push(`obs #${obs}`);
+  if (event != null) parts.push(`ev ${event}`);
+  if (commit != null) {
+    parts.push(index == null ? `提交 ${commit}` : `提交 ${commit} (#${index})`);
+  } else if (index != null) {
+    parts.push(`提交 #${index}`);
+  }
+  return parts.join(" · ");
+}
+
 export function renderSealComparisonPanel(container, ctx) {
   clearNode(container);
   const verEnv = ctx.verifyRes;
@@ -793,7 +816,8 @@ export function renderSealComparisonPanel(container, ctx) {
   const banner = el(
     "div",
     bannerCls,
-    `核验结论：${v.status}（exit_code=${verEnv.exit_code}） · 外部摘要锚点：${l1.expected_anchor}（来源=${ctx.anchorSource}） · 结论变化：${String(l2.outcome_changed)} · 差异条数：${v.diff_count}`
+    `核验结论：${v.status}（exit_code=${verEnv.exit_code}） · 外部摘要锚点：${l1.expected_anchor}（来源=${ctx.anchorSource}） · 结论变化：${String(l2.outcome_changed)} · ${formatDiffCount(v)}` +
+      (v.diff_truncated ? "。撤回对象的变化也可能未列出，请对照原始日志。" : "")
   );
   container.appendChild(banner);
 
@@ -815,6 +839,9 @@ export function renderSealComparisonPanel(container, ctx) {
   leftCol.appendChild(
     el("div", "mono-small", `manifest_seal_sha256: ${l1.manifest_seal_sha256 || "null"}`)
   );
+  leftCol.appendChild(
+    el("div", "mono-small", `基线重算 recomputed_seal_sha256: ${l1.recomputed_seal_sha256 || "null"}`)
+  );
   cols.appendChild(leftCol);
 
   const rightCol = el("div", "compare-col");
@@ -832,9 +859,6 @@ export function renderSealComparisonPanel(container, ctx) {
       "meta-line",
       `当前会话合法=${String(l1.session_valid)} · 与封存一致=${String(l1.session_matches_seal)}`
     )
-  );
-  rightCol.appendChild(
-    el("div", "mono-small", `recomputed_seal_sha256: ${l1.recomputed_seal_sha256 || "null"}`)
   );
   cols.appendChild(rightCol);
   container.appendChild(cols);
@@ -876,7 +900,7 @@ export function renderSealComparisonPanel(container, ctx) {
     tbl.className = "diff-table";
     const thead = document.createElement("thead");
     const hr = document.createElement("tr");
-    for (const h of ["诊断码", "分区", "观察 / 事件", "提交", "字段变更", "详细说明"]) {
+    for (const h of ["诊断码", "分区", "封存基线", "当前会话", "字段变更", "详细说明"]) {
       hr.appendChild(el("th", "", h));
     }
     thead.appendChild(hr);
@@ -888,29 +912,12 @@ export function renderSealComparisonPanel(container, ctx) {
       tr.dataset.diffKind = d.kind;
       tr.appendChild(el("td", "mono-strong", d.kind));
       tr.appendChild(el("td", "muted-mono", d.section));
-      const obsId = d.baseline_obs_id ?? d.current_obs_id;
-      const evPos = d.baseline_event_pos ?? d.current_event_pos;
-      const obsPos =
-        obsId !== null && obsId !== undefined
-          ? `obs #${obsId}${evPos !== null && evPos !== undefined ? ` (ev ${evPos})` : ""}`
-          : evPos !== null && evPos !== undefined
-          ? `ev ${evPos}`
-          : "-";
-      tr.appendChild(el("td", "muted-mono", obsPos));
-      const commitLabel = d.baseline_commit || d.current_commit || "-";
-      const commitIdx = d.baseline_commit_index ?? d.current_commit_index;
-      tr.appendChild(
-        el(
-          "td",
-          "mono-small",
-          commitIdx !== null && commitIdx !== undefined
-            ? `${commitLabel} (#${commitIdx})`
-            : commitLabel
-        )
-      );
-      const changeStr = d.field
-        ? `${d.field}: ${d.old_value ?? "null"} → ${d.new_value ?? "null"}`
-        : "-";
+      tr.appendChild(el("td", "mono-small", formatDiffSide(d, "baseline")));
+      tr.appendChild(el("td", "mono-small", formatDiffSide(d, "current")));
+      let changeStr = d.field ?? "";
+      if (d.old_value != null || d.new_value != null) {
+        changeStr += `${d.field ? ": " : ""}${d.old_value ?? ""} → ${d.new_value ?? ""}`;
+      }
       tr.appendChild(el("td", "mono-strong", changeStr));
       tr.appendChild(el("td", "", d.detail));
       tbody.appendChild(tr);

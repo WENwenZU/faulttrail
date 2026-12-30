@@ -8,10 +8,10 @@
 - **托管 CI（GitHub Actions）**：<https://github.com/WENwenZU/faulttrail/actions>
 - **在线演示工作台（GitHub Pages）**：<https://wenwenzu.github.io/faulttrail/>
 - **工作台录像**：[同一次提交出现相反结果，如何复核并撤回错误记录](https://raw.githubusercontent.com/WENwenZU/faulttrail/main/.github/demo/faulttrail-0.2.3-zh.mp4)（0.2.3，1 分 23 秒，MP4，中文合成旁白与图解） · [字幕](https://github.com/WENwenZU/faulttrail/blob/main/.github/demo/faulttrail-0.2.3-zh.srt)
-- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.7`）
+- **Mooncakes 模块**：`WENwenZU/faulttrail`（文档对应版本 `0.2.8`）
 - **许可证**：Apache-2.0
 
-0.2.7 修正了工作台首次打开时的文件选择时序。即使页面脚本尚在加载，已选的本地会话、清单和填写的预期摘要也会保留。没有本地输入时继续打开默认样例。判定规则与 v1 封存格式保持不变。详见[更新记录](CHANGELOG.md)。
+0.2.8 的工作台把封存基线与当前会话的事件位置、观察编号和提交分别列出。若差异未列全，页面显示已返回的条数并提示核查原始日志。编辑预期摘要后，旧的格式错误提示随之清除，需重新核验才能取得新报告。判定规则、CLI 退出码与 v1 封存格式保持不变。详见[更新记录](CHANGELOG.md)。
 
 ---
 
@@ -181,7 +181,7 @@ let decoded = @seal.decode_manifest_bytes(encoded).unwrap()
 let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.digests.seal_sha256))
 ```
 
-> 运行 `moon add WENwenZU/faulttrail@0.2.7`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.7"`。
+> 运行 `moon add WENwenZU/faulttrail@0.2.8`，或在 `moon.mod` 中声明 `"WENwenZU/faulttrail@0.2.8"`。
 
 ---
 
@@ -216,7 +216,8 @@ let report = @seal.verify_session(decoded, s, expected_sha256=Some(manifest.dige
 - 库调用方如需保存清单，请用 `encode_manifest_checked`。它会按 v1 文件规则回读本次导出的文本。内存会话可独立重放，例如超过 10,000 条事件后仍可核对内存证据，但无法导出为 v1 文件。
 - 单独更换核验清单会清除演示摘要，保留当前会话来源和手动输入的摘要。页面显示“合成演示样例”时，参与核验的会话仍来自内置样例。
 - 核验时，重排伴随增删可能改变同一编号指向的观察。重复事件可能有多种配对方式，请对照事件顺序和撤回对象。导入本地会话会清除演示清单和演示摘要，保留手动选择的清单与手动填写的摘要。
-- 如果日志仅重排，或一侧事件能按原顺序全部匹配另一侧，同一撤回编号可能改指另一提交。两侧的目标提交都没有重复观察时，核验会额外给出 `RETRACTION_CHANGED`，字段为 `target_commit`。例如在开头插入 c 的观察后，撤回 #0 可能从撤回 a 的观察变为撤回 c 的观察。
+- 如果日志仅重排，或一侧事件能按原顺序全部匹配另一侧，同一撤回编号可能改指另一提交。例如在开头插入 c 的观察后，撤回 #0 可能从撤回 a 的观察变为撤回 c 的观察。两个目标提交在任一日志中都没有重复观察时，完整核验会额外给出 `RETRACTION_CHANGED`，字段为 `target_commit`。
+- 去掉相同的首尾事件后，若两侧剩余事件数不同且均非零，合计超过 256 条就不再逐项匹配。差异报告另有 256 条明细上限。超出任一限制时，`verify` 返回 8 和 `diff_truncated=true`，请对照原日志核查撤回对象。
 
 ## 测试与工程复现方法
 
