@@ -142,7 +142,14 @@ pub fn inspect_session_json(session_bytes : Bytes) -> String {
   out.write_string(",\"canonical_seal_sha256\":\{canonical_seal_sha_json}")
   out.write_string(",\"sequence_digest\":\{json_quoted(seq.digest())}")
   out.write_string(",\"commit_count\":\{seq.length()}")
-  out.write_string(",\"event_count\":\{session.events().length()}")
+  let event_count = session.events().length()
+  out.write_string(",\"event_count\":\{event_count}")
+  write_record_limits(
+    out,
+    event_count,
+    file.revision,
+    active_obs + retracted_obs >= limits.max_observations,
+  )
   out.write_string(",\"active_observations\":\{active_obs}")
   out.write_string(",\"retracted_observations\":\{retracted_obs}")
   out.write_string(",\"attempt_limit\":\{session.attempt_limit()}")

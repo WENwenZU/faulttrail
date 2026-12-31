@@ -683,6 +683,41 @@ async function main() {
     await pickLocal("file-session", "exhausted.session", Buffer.from(budget));
     await checkTopSuggestion("无法追加记录", false);
     mark("42_retest_summary_matches_session_limits");
+    // A stopped or blocked engine does not erase a separate file limit.
+    const steps = fixtureBytes("case_d_step_budget.session").toString();
+    const retry = fixtureBytes("case_d_retry_forbidden.session").toString();
+    const capRevision = data => data.replace(/^revision \d+$/m, "revision 1000000000");
+    const events = [];
+    for (let i = 2; i < 5001; i++) {
+      events.push("record " + i + " 1 timed-out 1 1", "retract " + i);
+    }
+    const atEvents = steps.replace("limits 10000 1", "limits 5002 1")
+      .replace("events 2", "events 10000").replace("\nend", "\n" + events.join("\n") + "\nend");
+    for (const [name, data, reason] of [
+      ["step-revision", capRevision(steps), "修订号已达上限"],
+      ["retry-revision", capRevision(retry), "修订号已达上限"],
+      ["step-events", atEvents, "事件数已达上限"],
+      ["step-observations", steps.replace("limits 10000 1", "limits 2 1"), "观察预算已耗尽"],
+    ]) {
+      await pickLocal("file-session", name + ".session", Buffer.from(data));
+      await checkTopSuggestion("无法追加记录", false);
+      const why = await browser.evaluate(`["summary-grid","pane-retest"].map(id => document.getElementById(id).textContent)`);
+      assert(why.every(text => text.includes(reason)), name + ": missing append limit");
+      await click("btn-next");
+      const nextSummary = await browser.evaluate('document.getElementById("summary-grid").textContent');
+      assert(nextSummary.includes(reason), name + ": Next dropped the session-level limit");
+    }
+    await pickLocal("file-session", "conflict-cap.session", Buffer.from(capRevision(fixtureBytes("case_b_conflict.session").toString())));
+    await click("btn-retest");
+    assert(await browser.evaluate(`["summary-grid","pane-retest"].every(id => {
+      const text = document.getElementById(id).textContent;
+      return text.includes("先人工处理冲突") && text.includes("修订号已达上限");
+    })`), "44: conflict stays primary but must not hide the file limit");
+    await pickLocal("file-session", "step-only.session", Buffer.from(steps));
+    await checkTopSuggestion("仅人工复核 / 受限", false);
+    assert(!await browser.evaluate('document.querySelector("#pane-retest").textContent.includes("无法追加记录")'),
+      "44: no stale file limits");
+    mark("44_retest_combinations_and_clear");
     const longSeq = path.join(tmpDir, "long.seq");
     const longFile = path.join(tmpDir, "long.session");
     fs.writeFileSync(longSeq, "x".repeat(66000) + "\ny\n");
@@ -1231,6 +1266,7 @@ async function main() {
   // === 22. Engine unavailable (HTTP 404 Wasm) & recovery ===
   {
     let blockWasm = false;
+    let testIndex = null;
     const entry = Promise.withResolvers();
     const negServer = await createStaticServer({
       rootDir: distDir,
@@ -1244,6 +1280,11 @@ async function main() {
           });
           return true;
         }
+        if (testIndex && pathname === "/fixtures/index.json") {
+          res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+          res.end(JSON.stringify(testIndex));
+          return true;
+        }
         if (blockWasm && pathname.endsWith("/faulttrail.wasm")) {
           res.writeHead(404, { "Content-Type": "text/plain" });
           res.end("Not Found");
@@ -1253,12 +1294,27 @@ async function main() {
       },
     });
     const negBrowser = await launchBrowser();
+    const checkControls = async (phase, canCompute, hasExamples) => {
+      const states = await negBrowser.evaluate(`(() => {
+        const enabled = id => !document.getElementById(id).matches(":disabled");
+        const commands = ["inspect", "next", "analyze", "retest", "seal", "verify", "run-all"];
+        return {
+          compute: commands.map(name => enabled("btn-" + name)),
+          examples: ["fixture-select", "btn-load-fixture"].map(enabled),
+          inputs: ["file-session", "file-manifest", "input-expected-sha"].map(enabled),
+        };
+      })()`);
+      assert(states.compute.every(on => on === canCompute) &&
+        states.examples.every(on => on === hasExamples) && states.inputs.every(Boolean),
+        "43: unexpected controls " + phase + ": " + JSON.stringify(states));
+    };
     try {
       // The parser exposes native controls before the entry module runs.
       await negBrowser.send("Page.navigate", { url: negServer.url });
-      await negBrowser.waitForCondition('!!document.getElementById("file-manifest") && !window.__FAULTTRAIL_UI_STATE__');
+      await negBrowser.waitForCondition('!!document.getElementById("btn-run-all") && !window.__FAULTTRAIL_UI_STATE__');
       assert(await negBrowser.evaluate('document.getElementById("btn-reset").disabled && document.getElementById("btn-reinit").disabled'),
         "36: cancellation controls enabled before listeners");
+      await checkControls("before module", false, false);
       const { root } = await negBrowser.send("DOM.getDocument", { depth: 0 });
       for (const [selector, name] of [
         ["#file-session", "case_c_tampered.session"],
@@ -1276,6 +1332,7 @@ async function main() {
         const s = window.__FAULTTRAIL_UI_STATE__?.();
         return s && !s.sessionPending && !s.manifestPending && document.getElementById("fixture-select").options.length > 1;
       })()`);
+      await checkControls("local input and index ready", true, true);
       const first = await negBrowser.evaluate("window.__FAULTTRAIL_UI_STATE__()");
       assert(!first.activeFixtureId && first.sessionName === "case_a_located.session" && first.hasAnalysisCache &&
         first.manifestSource === "USER" && first.anchorSource === "USER", "36: startup replaced local input");
@@ -1347,6 +1404,7 @@ async function main() {
       const ready = 'document.querySelector("#engine-badge").textContent === "WASM READY"';
       for (const reset of [false, true]) {
         await delayInit("faulttrail.wasm");
+        await checkControls("reinitializing", false, false);
         await negBrowser.evaluate('window.pickSession("case_b_conflict.session")');
         await negBrowser.evaluate('window.pickSession("case_a_located.session")');
         await negBrowser.waitForCondition('window.__FAULTTRAIL_UI_STATE__().sessionName === "case_a_located.session"');
@@ -1405,12 +1463,71 @@ async function main() {
       await negBrowser.waitForCondition(ready + " && window.indexMiss");
       assert(!await negBrowser.evaluate(hasHash), "28: previous Wasm SHA must be cleared");
       assert(!await negBrowser.evaluate(hasDemos), "28: previous fixture list must be cleared");
+      await negBrowser.waitForCondition('document.querySelector("#fixture-select option").textContent.includes("无可用")');
       await negBrowser.evaluate('window.pickSession("case_a_located.session")');
       await negBrowser.waitForCondition('document.querySelectorAll(".commit-node").length === 3');
       assert(!await negBrowser.evaluate(hasHash), "28: local inspect must not restore stale metadata");
+      await checkControls("local session without index", true, false);
       await negBrowser.evaluate('window.restoreFetch(); document.querySelector("#btn-reinit").click()');
       await negBrowser.waitForCondition(ready + " && " + hasDemos + " && " + hasHash);
       mark("28_missing_optional_metadata_and_recovery");
+      await negBrowser.evaluate(`(() => {
+        document.getElementById("fixture-select").value = "case_a_located";
+        document.getElementById("btn-load-fixture").click();
+      })()`);
+      await negBrowser.waitForCondition('window.__FAULTTRAIL_UI_STATE__().activeFixtureId === "case_a_located"');
+      await checkControls("index recovered", true, true);
+      mark("43_startup_controls_follow_engine_and_index");
+      const complete = JSON.parse(fs.readFileSync(path.join(distDir, "fixtures", "index.json"), "utf8"));
+      const good = complete.fixtures.find(row => row.id === "case_a_located");
+      const invalid = [
+        { id: "draft", title: "No path" },
+        { ...good, id: "no-title", title: "  " },
+        { ...good, id: "bad-seal", seal_path: 123 },
+        { ...good, id: "bad-description", description: {} },
+        { ...good, id: "bad-digest", demo_expected_sha256: "invalid" },
+        { ...good, id: "empty-file", session_path: " " },
+        { ...good, id: "dup" }, { ...good, id: "dup" },
+        null,
+      ];
+      testIndex = { ...complete, fixtures: [good, ...invalid,
+        { ...good, id: "missing", session_path: "./fixtures/absent.session" }] };
+      const reinit = () => negBrowser.evaluate('document.getElementById("btn-reinit").click()');
+      const pick = id => negBrowser.evaluate(`(() => {
+        const field = document.getElementById("fixture-select");
+        field.value = ${JSON.stringify(id)};
+        field.dispatchEvent(new Event("change"));
+      })()`);
+      await reinit();
+      await negBrowser.waitForCondition(ready + " && " + hasDemos);
+      const values = await negBrowser.evaluate('Array.from(document.querySelector("#fixture-select").options, x => x.value)');
+      assert(values.join(",") === ",case_a_located,missing", "45: missing or ambiguous fixture paths must not be selectable");
+      for (const bad of ["draft", "missing"]) {
+        await pick("case_a_located");
+        await negBrowser.waitForCondition('window.__FAULTTRAIL_UI_STATE__().activeFixtureId === "case_a_located"');
+        await negBrowser.evaluate('document.querySelector("#btn-verify").click()');
+        await negBrowser.waitForCondition('window.__FAULTTRAIL_UI_STATE__().verifyFresh');
+        await pick(bad);
+        await negBrowser.waitForCondition('!window.__FAULTTRAIL_UI_STATE__().fixturePending');
+        const cleared = await negBrowser.evaluate(`(() => {
+          const s=window.__FAULTTRAIL_UI_STATE__();
+          return !s.activeFixtureId && !s.sessionName && !s.hasVerifyCache && !s.verifyFresh &&
+            document.getElementById("dl-verify-json").disabled &&
+            !document.getElementById("raw-output").textContent.includes("VERIFIED");
+        })()`);
+        assert(cleared, "45: " + bad + " must not leave a different sample's verification available");
+      }
+      testIndex = { ...complete, fixtures: invalid };
+      await reinit();
+      await negBrowser.waitForCondition(ready + ' && document.querySelector("#fixture-select option").textContent.includes("无可用")');
+      await checkControls("all fixtures invalid", true, false);
+      await negBrowser.evaluate('window.pickSession("case_a_located.session")');
+      await negBrowser.waitForCondition('window.__FAULTTRAIL_UI_STATE__().hasAnalysisCache');
+      testIndex = null;
+      await reinit();
+      await negBrowser.waitForCondition(ready + ' && document.querySelector("#fixture-select").options.length === 8');
+      await checkControls("valid fixtures restored", true, true);
+      mark("45_filter_incomplete_fixture_index_and_clear_stale_results");
     } finally {
       entry.resolve();
       await negBrowser.close();

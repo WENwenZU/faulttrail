@@ -34,10 +34,10 @@
       <div class="control-row">
         <div class="field-group">
           <label for="fixture-select">内置合成样例：</label>
-          <select id="fixture-select">
+          <select id="fixture-select" disabled>
             <option value="">-- 选择合成演示样例 --</option>
           </select>
-          <button id="btn-load-fixture" type="button" class="primary">加载样例</button>
+          <button id="btn-load-fixture" type="button" class="primary" disabled>加载样例</button>
         </div>
 
         <div class="field-group">
@@ -66,13 +66,13 @@
         </div>
 
         <div class="field-group">
-          <button id="btn-inspect" type="button">检查会话</button>
-          <button id="btn-next" type="button">定位 (Next)</button>
-          <button id="btn-analyze" type="button">冲突分析</button>
-          <button id="btn-retest" type="button">复测建议</button>
-          <button id="btn-seal" type="button">生成封存</button>
-          <button id="btn-verify" type="button" class="primary">核验封存</button>
-          <button id="btn-run-all" type="button">全量计算</button>
+          <button id="btn-inspect" type="button" disabled>检查会话</button>
+          <button id="btn-next" type="button" disabled>定位 (Next)</button>
+          <button id="btn-analyze" type="button" disabled>冲突分析</button>
+          <button id="btn-retest" type="button" disabled>复测建议</button>
+          <button id="btn-seal" type="button" disabled>生成封存</button>
+          <button id="btn-verify" type="button" class="primary" disabled>核验封存</button>
+          <button id="btn-run-all" type="button" disabled>全量计算</button>
         </div>
       </div>
 

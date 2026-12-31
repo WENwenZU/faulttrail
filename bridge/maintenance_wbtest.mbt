@@ -62,6 +62,41 @@ test "event and revision caps are distinct from the observation budget and canon
 }
 
 ///|
+test "inspection reports persistent caps even when next cannot offer a candidate" {
+  let seq = @version.Sequence::from_ids(["v0", "v1", "v2"]).unwrap()
+  let s = @session.Session::start(seq, limits=@engine.Limits::new(20000, 1)).unwrap()
+  let _ = s.observe(0, @engine.Passed).unwrap()
+  let _ = s.observe(2, @engine.Failed).unwrap()
+  let raw = outcome_json(s.outcome())
+  assert_true(raw.contains("\"outcome\":\"budget\""))
+  for full in [false, true] {
+    if full {
+      for _ in 0..<((@sessionfile.MAX_EVENTS - 2) / 2) {
+        let obs = s.observe(1, @engine.Passed).unwrap()
+        s.retract(obs.id).unwrap()
+      }
+    }
+    for rev in [@sessionfile.MAX_REVISION - 1, @sessionfile.MAX_REVISION] {
+      let bytes = @utf8.encode(@sessionfile.encode(s, rev))
+      let info = inspect_session_json(bytes)
+      assert_true(info.contains("\"outcome\":\"budget\""))
+      assert_eq(
+        info.contains("\"revision_limit_reached\":true"),
+        rev == @sessionfile.MAX_REVISION,
+      )
+      assert_eq(info.contains("\"event_limit_reached\":true"), full)
+      // Presentation must not change the CLI's budget response or seal inputs.
+      let result = export_next_raw(bytes)
+      assert_eq(result.exit_code, 6)
+      assert_eq(
+        @seal.decode_utf8_strict(result.payload).unwrap(),
+        outcome_json(s.outcome()) + "\n",
+      )
+    }
+  }
+}
+
+///|
 fn padded_session(pad : Int32) -> Bytes {
   let seq = @version.Sequence::from_ids([
     String::make(64000, 'x'),

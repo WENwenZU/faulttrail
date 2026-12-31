@@ -10,6 +10,7 @@ import {
   MAX_SESSION_BYTES,
   MAX_MANIFEST_BYTES,
 } from "./bridge.js";
+import { usableFixtures } from "./fixture_index.js";
 import {
   clearNode,
   buildEventModel,
@@ -394,6 +395,11 @@ function updateControls() {
   const sessionBlocked = !ready || sessPending;
   const verifyBlocked = sessionBlocked || manPending;
 
+  // Local inputs work without the optional fixture index.
+  const noFixtures = !ready || !state.fixtures.length;
+  el.fixtureSelect.disabled = noFixtures;
+  el.btnLoadFixture.disabled = noFixtures;
+
   el.btnInspect.disabled = sessionBlocked;
   el.btnNext.disabled = sessionBlocked;
   el.btnAnalyze.disabled = sessionBlocked;
@@ -528,6 +534,7 @@ async function initAll({ autoLoadDefault = false } = {}) {
   state.buildManifest = null;
   state.fixtures = [];
   el.fixtureSelect.options.length = 1; // keep the placeholder
+  el.fixtureSelect.options[0].textContent = "-- 选择合成演示样例 --";
   state.fixtureSeq += 1;
   state.sessionSeq += 1;
   state.manifestSeq += 1;
@@ -608,7 +615,7 @@ async function initAll({ autoLoadDefault = false } = {}) {
     if (fxResp.ok && myEngineEpoch === state.engineEpoch) {
       const fxData = await fxResp.json();
       if (myEngineEpoch !== state.engineEpoch) return;
-      state.fixtures = Array.isArray(fxData.fixtures) ? fxData.fixtures : [];
+      state.fixtures = usableFixtures(fxData);
       clearNode(el.fixtureSelect);
       const placeholder = document.createElement("option");
       placeholder.value = "";
@@ -620,6 +627,7 @@ async function initAll({ autoLoadDefault = false } = {}) {
         opt.textContent = fx.title;
         el.fixtureSelect.appendChild(opt);
       }
+      updateControls();
       if (autoLoadDefault && initialSession === state.sessionSeq &&
           initialManifest === state.manifestSeq && initialAnchor === state.anchorEditSeq) {
         const defFx = state.fixtures.find((f) => f.id === "case_b_conflict") || state.fixtures[0];
@@ -631,17 +639,31 @@ async function initAll({ autoLoadDefault = false } = {}) {
     }
   } catch (_) {
     // Fixtures optional when inspecting local files
+  } finally {
+    if (myEngineEpoch === state.engineEpoch && !state.fixtures.length) {
+      el.fixtureSelect.options[0].textContent = "无可用样例，可导入本地会话";
+    }
   }
 }
 
 async function loadSelectedFixture() {
   const id = el.fixtureSelect.value;
-  if (!id) return;
   const fx = state.fixtures.find((f) => f.id === id);
-  if (!fx) return;
-  // Case C replays a modified session against case A's original manifest.
-  const sessionName = fx.session_path.split("/").pop();
-  const manifestName = fx.seal_path?.split("/").pop();
+  if (!fx) {
+    // A placeholder or expired option must not keep a prior demo export live.
+    // Independently imported files and user-supplied anchors remain available.
+    if (state.activeFixtureId || state.fixturePending) {
+      cancelPendingFixture();
+      clearDemoContextOnLocalInput({ replaceSession: true });
+      state.sessionBytes = null;
+      state.sessionName = null;
+      state.sessionValidated = false;
+      el.sessionFileStatus.textContent = "No session loaded";
+      clearAllDerivedOutputs("No fixture selected.");
+    }
+    showError("请先选择可用的演示样例。");
+    return;
+  }
 
   const myFixtureSeq = ++state.fixtureSeq;
   const mySessionSeq = ++state.sessionSeq;
@@ -665,12 +687,6 @@ async function loadSelectedFixture() {
 
   clearError();
   clearAllDerivedOutputs(`Loading synthetic fixture ${fx.id}...`);
-  el.fixtureDesc.textContent = `正在加载 ${fx.title}...`;
-  el.sessionFileStatus.textContent = `Loading ${sessionName}...`;
-  el.manifestFileStatus.textContent = fx.seal_path
-    ? `Loading ${manifestName}...`
-    : "No seal manifest in fixture";
-  updateControls();
 
   const isCurrent = () =>
     myFixtureSeq === state.fixtureSeq &&
@@ -680,6 +696,13 @@ async function loadSelectedFixture() {
     myEngineEpoch === state.engineEpoch;
 
   try {
+    const sessionName = fx.session_path.split("/").pop();
+    const manifestName = fx.seal_path?.split("/").pop();
+    el.fixtureDesc.textContent = `正在加载 ${fx.title}...`;
+    el.sessionFileStatus.textContent = `Loading ${sessionName}...`;
+    el.manifestFileStatus.textContent = fx.seal_path
+      ? `Loading ${manifestName}...`
+      : "No seal manifest in fixture";
     const sResp = await fetch(fx.session_path, { cache: "no-store" });
     if (!sResp.ok) throw new Error(`HTTP ${sResp.status} loading ${fx.session_path}`);
     const sBytes = new Uint8Array(await sResp.arrayBuffer());
@@ -720,7 +743,7 @@ async function loadSelectedFixture() {
         state.anchorSource = "NONE";
       }
     }
-    el.fixtureDesc.textContent = fx.description;
+    el.fixtureDesc.textContent = fx.description || "";
     updateControls();
 
     if (!state.engineLoading && bridge.getStatus().initialized) runInspect();
@@ -939,9 +962,10 @@ function runNext() {
   updateControls();
   renderWorkbench();
   const r = env.result || {};
+  const recordBlock = recordBlockMessage(r, state.inspectRes?.result);
   renderEnvelope(env, [
     ["Operation", "next"],
-    ...(r.can_record === false ? [["记录限制", recordBlockMessage(r)]] : []),
+    ...(recordBlock ? [["记录限制", recordBlock]] : []),
     ["Exit Code", String(env.exit_code)],
     ["Outcome", r.outcome],
     ["Commit", r.commit || (r.next ? r.next.commit : "n/a")],
@@ -996,7 +1020,8 @@ function runRetest() {
   renderWorkbench();
   const r = env.result || {};
   const top = Array.isArray(r.suggestions) && r.suggestions[0] ? r.suggestions[0] : null;
-  const availability = top && retestAvailability(top, r, state.nextRes?.result);
+  const recordBlock = recordBlockMessage(state.nextRes?.result, state.inspectRes?.result);
+  const availability = top && retestAvailability(top, r, recordBlock);
   renderEnvelope(env, [
     ["Operation", "retest"],
     ["Exit Code", String(env.exit_code)],
@@ -1004,6 +1029,7 @@ function runRetest() {
     ["Suggestions", String(Array.isArray(r.suggestions) ? r.suggestions.length : 0)],
     ["Truncated", String(r.suggestions_truncated)],
     ["Top Suggestion", top ? `${top.priority} ${top.commit_id} · ${availability.label}` : "none"],
+    ...(recordBlock ? [["记录限制", recordBlock]] : []),
     ["Engine Guidance", top ? top.retest_guidance : "none"],
     ["Obs / Step Budget Exhausted", `${r.observation_budget_exhausted} / ${r.step_budget_exhausted}`],
   ]);
@@ -1180,9 +1206,7 @@ el.btnReset.addEventListener("click", () => {
   renderEngineInfo();
 });
 
-el.fixtureSelect.addEventListener("change", () => {
-  if (el.fixtureSelect.value) loadSelectedFixture();
-});
+el.fixtureSelect.addEventListener("change", loadSelectedFixture);
 el.btnLoadFixture.addEventListener("click", loadSelectedFixture);
 el.fileSession.addEventListener("change", handleSessionFileChange);
 el.fileManifest.addEventListener("change", handleManifestFileChange);

@@ -60,19 +60,22 @@ const GUIDANCE_ZH = {
   manual_review_or_increase_step_budget: "步数预算已耗尽，需人工复核或提高 max_steps",
 };
 
-export function recordBlockMessage(next) {
+// The inspect envelope carries storage limits independently of the outcome.
+// Older bundles reported them only when the engine offered a candidate.
+export function recordBlockMessage(next, inspection) {
   const reasons = [];
-  if (next.observation_budget_exhausted) reasons.push("观察预算已耗尽");
-  if (next.event_limit_reached) reasons.push("会话事件数已达上限");
-  if (next.revision_limit_reached) reasons.push("会话修订号已达上限");
+  if (inspection?.observation_budget_exhausted || next?.observation_budget_exhausted) reasons.push("观察预算已耗尽");
+  if (inspection?.event_limit_reached || next?.event_limit_reached) reasons.push("会话事件数已达上限");
+  if (inspection?.revision_limit_reached || next?.revision_limit_reached) reasons.push("会话修订号已达上限");
+  if (!reasons.length && next?.can_record !== false) return "";
   return [...reasons, "无法追加记录（撤回不恢复额度）"].join("，");
 }
 
 // A suggestion's eligibility describes one commit. Conflicts and persistence
 // limits apply to the whole session, including the first suggestion.
-export function retestAvailability(suggestion, report, next) {
+export function retestAvailability(suggestion, report, blockMessage) {
   if (report.has_conflict) return { label: "先人工处理冲突", available: false };
-  if (next?.can_record === false || report.observation_budget_exhausted) {
+  if (blockMessage || report.observation_budget_exhausted) {
     return { label: "无法追加记录", available: false };
   }
   return suggestion.engine_auto_testable
@@ -704,10 +707,10 @@ export function renderRetestPanel(container, ctx, callbacks) {
   }
 
   const budgetFlags = [];
-  const next = ctx.nextRes?.result;
-  if (next?.event_limit_reached || next?.revision_limit_reached) budgetFlags.push(recordBlockMessage(next));
+  const recordBlock = recordBlockMessage(ctx.nextRes?.result, insp);
+  if (recordBlock) budgetFlags.push(recordBlock + (ret.observation_budget_exhausted ? "（OBSERVATION_BUDGET_EXHAUSTED）" : ""));
   if (ret.has_conflict) budgetFlags.push("存在证据冲突，请先人工处理。局部测试资格不代表可以立即执行。");
-  if (ret.observation_budget_exhausted) budgetFlags.push("观察预算已耗尽（OBSERVATION_BUDGET_EXHAUSTED）");
+  if (ret.observation_budget_exhausted && !recordBlock) budgetFlags.push("观察预算已耗尽（OBSERVATION_BUDGET_EXHAUSTED）");
   if (ret.step_budget_exhausted) budgetFlags.push("步数预算已耗尽（ENGINE_STEP_BUDGET_EXHAUSTED）");
   if (ret.suggestions_truncated) budgetFlags.push("复测建议列表已截断（suggestions_truncated=true）");
   if (ret.incomplete) budgetFlags.push("分析标记为不完整（incomplete=true，exit_code=8）");
@@ -732,7 +735,7 @@ export function renderRetestPanel(container, ctx, callbacks) {
     card.dataset.priority = s.priority;
     card.dataset.commitIndex = String(s.commit_index);
     card.dataset.autoTestable = String(s.engine_auto_testable);
-    const availability = retestAvailability(s, ret, next);
+    const availability = retestAvailability(s, ret, recordBlock);
 
     const hdr = el("span", "wc-head");
     hdr.appendChild(el("span", `pill prio-pill-${s.priority}`, `#${s.rank} ${s.priority}`));

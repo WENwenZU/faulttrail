@@ -7,6 +7,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { usableFixtures } from "../web/fixture_index.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -26,7 +27,7 @@ const REQUIRED_FIXTURES = [
   "case_e_non_monotone.session",
   "case_e_non_monotone.seal.json",
 ];
-const STATIC_FILES = ["index.html", "bridge.js", "render_workbench.js", "app.js", "styles.css"];
+const STATIC_FILES = ["index.html", "bridge.js", "render_workbench.js", "fixture_index.js", "app.js", "styles.css"];
 
 function runCmd(cmd, args) {
   return execFileSync(cmd, args, {
@@ -107,6 +108,19 @@ function main() {
     const p = path.join(fixturesSrc, name);
     if (!fs.existsSync(p)) {
       throw new Error(`Missing required synthetic fixture: web/fixtures/${name}`);
+    }
+  }
+
+  const index = JSON.parse(fs.readFileSync(path.join(fixturesSrc, "index.json"), "utf8"));
+  const fixtures = usableFixtures(index);
+  if (!fixtures.length || fixtures.length !== index.fixtures.length) {
+    throw new Error("Invalid or duplicate entry in web/fixtures/index.json");
+  }
+  for (const fixture of fixtures) {
+    for (const file of [fixture.session_path, fixture.seal_path]) {
+      if (file && !REQUIRED_FIXTURES.includes(path.basename(file))) {
+        throw new Error(`Fixture ${fixture.id} references a file outside the static bundle`);
+      }
     }
   }
 

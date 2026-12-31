@@ -93,6 +93,36 @@ pub fn next_result_json(
 }
 
 ///|
+/// Storage caps belong to the loaded session, regardless of the engine outcome.
+/// Only next queries with a candidate need the English explanation in 'why'.
+fn write_record_limits(
+  out : StringBuilder,
+  events : Int32,
+  revision : Int32,
+  observations_full : Bool,
+  reasons? : Array[String],
+) -> Unit {
+  if observations_full {
+    out.write_string(",\"observation_budget_exhausted\":true")
+    if reasons is Some(list) {
+      list.push("Observation budget exhausted.")
+    }
+  }
+  if events >= @sessionfile.MAX_EVENTS {
+    out.write_string(",\"event_limit_reached\":true")
+    if reasons is Some(list) {
+      list.push("Session event limit reached.")
+    }
+  }
+  if revision >= @sessionfile.MAX_REVISION {
+    out.write_string(",\"revision_limit_reached\":true")
+    if reasons is Some(list) {
+      list.push("Session revision limit reached.")
+    }
+  }
+}
+
+///|
 fn render_outcome(
   outcome : @engine.Outcome,
   file : @sessionfile.SessionFile?,
@@ -111,19 +141,14 @@ fn render_outcome(
       // of storage limits and revision numbers.
       let reasons : Array[String] = []
       if file is Some(f) {
-        if f.session.observations().length() >=
-          f.session.limits().max_observations {
-          out.write_string(",\"observation_budget_exhausted\":true")
-          reasons.push("Observation budget exhausted.")
-        }
-        if f.session.events().length() >= @sessionfile.MAX_EVENTS {
-          out.write_string(",\"event_limit_reached\":true")
-          reasons.push("Session event limit reached.")
-        }
-        if f.revision >= @sessionfile.MAX_REVISION {
-          out.write_string(",\"revision_limit_reached\":true")
-          reasons.push("Session revision limit reached.")
-        }
+        write_record_limits(
+          out,
+          f.session.events().length(),
+          f.revision,
+          f.session.observations().length() >=
+          f.session.limits().max_observations,
+          reasons~,
+        )
       }
       if !reasons.is_empty() {
         reasons.push(

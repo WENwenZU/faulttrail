@@ -47,6 +47,7 @@ jobs:
           test -f web/dist/faulttrail.wasm
           test -f web/dist/bridge.js
           test -f web/dist/render_workbench.js
+          test -f web/dist/fixture_index.js
           test -f web/dist/app.js
           test -f web/dist/styles.css
           test -f web/dist/fixtures/index.json
